@@ -136,6 +136,7 @@ class KeyboardViewController: UIInputViewController {
         viewModel.invalidateTypingContext()
         lastTraitRefresh = nil
         viewModel.prepareVocabulary()
+        viewModel.refreshSharedState()
         processTextChange()
         checkForPendingText()
     }
