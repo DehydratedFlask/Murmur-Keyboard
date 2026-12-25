@@ -1450,7 +1450,8 @@ final class KeyboardViewModel: ObservableObject {
     }
 
     func setFormattingStyle(_ style: String) {
-        guard hasFullAccess, dictationPhase == .idle || dictationPhase == .failed else { return }
+        // Style applies to the next dictation. A pending Insert must not block it.
+        guard hasFullAccess else { return }
         SharedDefaults.formattingStyle = style
         refreshSharedState()
     }

@@ -118,6 +118,18 @@ struct KeyboardView: View {
 
     /// Keep history and dictation available even with a long suggestion.
     private var toolbarRow: some View {
+        ViewThatFits(in: .horizontal) {
+            toolbarContents(showSuggestion: true, compactStyle: false)
+            toolbarContents(showSuggestion: true, compactStyle: true)
+            toolbarContents(showSuggestion: false, compactStyle: true)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 4)
+        .frame(height: predictionRowHeight + 12)
+    }
+
+    private func toolbarContents(showSuggestion: Bool, compactStyle: Bool) -> some View {
         HStack(spacing: 8) {
             dictationOptionsMenu
             Button(action: viewModel.openHistory) {
@@ -131,9 +143,9 @@ struct KeyboardView: View {
             .accessibilityLabel("Dictation history")
             .accessibilityHint("Shows your five most recent saved messages.")
 
-            formattingStyleControl
+            formattingStyleControl(compact: compactStyle)
 
-            if let suggestion = viewModel.suggestions.first {
+            if showSuggestion, let suggestion = viewModel.suggestions.first {
                 suggestionChip(suggestion)
                     .transition(.opacity)
             }
@@ -143,10 +155,6 @@ struct KeyboardView: View {
             dictationPill
                 .fixedSize()
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 4)
-        .frame(height: predictionRowHeight + 12)
     }
 
     // MARK: - Recent dictations
@@ -266,7 +274,7 @@ struct KeyboardView: View {
 
     /// Visible on the keyboard toolbar so the next dictation can change style
     /// without opening Murmur. Writes the same App Group value Settings uses.
-    private var formattingStyleControl: some View {
+    private func formattingStyleControl(compact: Bool) -> some View {
         Menu {
             ForEach(SharedDefaults.formattingStyleChoices, id: \.rawValue) { style in
                 Button {
@@ -281,7 +289,9 @@ struct KeyboardView: View {
             }
         } label: {
             HStack(spacing: 3) {
-                Text(SharedDefaults.formattingStyleTitle(viewModel.formattingStyle))
+                Text(compact
+                     ? SharedDefaults.formattingStyleCompactTitle(viewModel.formattingStyle)
+                     : SharedDefaults.formattingStyleTitle(viewModel.formattingStyle))
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
@@ -290,7 +300,7 @@ struct KeyboardView: View {
             }
             .foregroundStyle(toolbarForeground)
             .padding(.horizontal, 8)
-            .frame(minWidth: 72, maxWidth: 108, minHeight: 30)
+            .frame(minWidth: compact ? 52 : 72, maxWidth: compact ? 84 : 108, minHeight: 30)
             .background(
                 Capsule(style: .continuous)
                     .fill(
@@ -321,6 +331,7 @@ struct KeyboardView: View {
                 .minimumScaleFactor(0.75)
                 .padding(.horizontal, 12)
                 .frame(height: dictationPillHeight)
+                .fixedSize(horizontal: true, vertical: false)
                 .background(
                     Capsule(style: .continuous)
                         .fill(
