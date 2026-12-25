@@ -1,6 +1,39 @@
 import UIKit
 import SwiftUI
 
+/// Built off the main actor so `requestSupplementaryLexicon` can call it from
+/// the queue UIKit uses for the reply.
+private func murmurLexiconHandler(for model: KeyboardViewModel) -> @Sendable (UILexicon) -> Void {
+    { [weak model] lexicon in
+        let entries = lexicon.entries.prefix(KeyboardTypingPolicy.maximumVocabularyEntries)
+            .map { (input: $0.userInput, replacement: $0.documentText) }
+        Task { @MainActor in
+            model?.applyVocabulary(entries)
+        }
+    }
+}
+
+/// UIKit imports `documentIdentifier` as a non-optional `UUID`, but the host
+/// can return nil. Bridging that nil traps in
+/// `UUID._unconditionallyBridgeFromObjectiveC`. Read the Objective-C `NSUUID`
+/// so a missing identifier stays nil.
+private extension UITextDocumentProxy {
+    var optionalDocumentIdentifier: UUID? {
+        guard let object = self as? NSObject else { return nil }
+        let selector = NSSelectorFromString("documentIdentifier")
+        guard object.responds(to: selector),
+              let unmanaged = object.perform(selector) else { return nil }
+        switch unmanaged.takeUnretainedValue() {
+        case let uuid as UUID:
+            return uuid
+        case let uuid as NSUUID:
+            return uuid as UUID
+        default:
+            return nil
+        }
+    }
+}
+
 /// Main controller for the MurmurKeyboard extension.
 /// Uses UIHostingController to embed the SwiftUI keyboard view.
 class KeyboardViewController: UIInputViewController {
@@ -31,7 +64,7 @@ class KeyboardViewController: UIInputViewController {
         super.viewDidLoad()
 
         viewModel.textDocumentProxy = textDocumentProxy
-        lastDocumentID = textDocumentProxy.documentIdentifier
+        lastDocumentID = viewModel.documentIdentifier(for: textDocumentProxy)
         viewModel.inputViewController = self
         viewModel.hasFullAccess = hasFullAccess
         viewModel.showGlobeKey = needsInputModeSwitchKey
@@ -372,6 +405,12 @@ final class KeyboardViewModel: ObservableObject {
 
     /// The proxy through which the keyboard inserts/deletes text.
     var textDocumentProxy: UITextDocumentProxy?
+    /// Used when the host has not yet supplied a document identifier.
+    private let missingDocumentID = UUID()
+
+    func documentIdentifier(for proxy: UITextDocumentProxy) -> UUID {
+        proxy.optionalDocumentIdentifier ?? missingDocumentID
+    }
 
     /// Reference to the input view controller (for advanceToNextInputMode).
     weak var inputViewController: UIInputViewController?
@@ -463,7 +502,7 @@ final class KeyboardViewModel: ObservableObject {
         let newReturnKeyEnabled =
             !newEnablesReturnKeyAutomatically || !documentContext.isEmpty
 
-        let documentID = textDocumentProxy?.documentIdentifier
+        let documentID = textDocumentProxy.map { documentIdentifier(for: $0) }
         let resetLayout = layoutDocumentID != documentID || keyboardType != newKeyboardType
         layoutDocumentID = documentID
         if keyboardType != newKeyboardType { keyboardType = newKeyboardType }
@@ -648,7 +687,7 @@ final class KeyboardViewModel: ObservableObject {
         lastSpace = nil
         lastPressContext = nil
         lastPressCommit = textDocumentProxy.map {
-            KeyboardPressCommit(token: pressToken, text: character, documentID: $0.documentIdentifier)
+            KeyboardPressCommit(token: pressToken, text: character, documentID: documentIdentifier(for: $0))
         }
     }
 
@@ -685,7 +724,7 @@ final class KeyboardViewModel: ObservableObject {
         lastSpace = nil
         lastPressContext = nil
         lastPressCommit = textDocumentProxy.map {
-            KeyboardPressCommit(token: pressToken, text: resolved, documentID: $0.documentIdentifier)
+            KeyboardPressCommit(token: pressToken, text: resolved, documentID: documentIdentifier(for: $0))
         }
         if isShifted && !isCapsLocked {
             isShifted = false
@@ -797,14 +836,16 @@ final class KeyboardViewModel: ObservableObject {
     func prepareVocabulary() {
         guard !hasRequestedVocabulary, let inputViewController else { return }
         hasRequestedVocabulary = true
-        inputViewController.requestSupplementaryLexicon { [weak self] lexicon in
-            let entries = lexicon.entries.prefix(KeyboardTypingPolicy.maximumVocabularyEntries)
-                .map { (input: $0.userInput, replacement: $0.documentText) }
-            Task { @MainActor [weak self] in
-                self?.typingPolicy = KeyboardTypingPolicy(vocabulary: entries)
-                self?.invalidateSuggestions()
-            }
-        }
+        // The completion is not main-actor isolated. UIKit calls it from an
+        // XPC reply queue, and a MainActor closure traps in Swift 6.
+        inputViewController.requestSupplementaryLexicon(
+            completion: murmurLexiconHandler(for: self)
+        )
+    }
+
+    fileprivate func applyVocabulary(_ entries: [(input: String, replacement: String)]) {
+        typingPolicy = KeyboardTypingPolicy(vocabulary: entries)
+        invalidateSuggestions()
     }
 
     /// Replaces an obvious typo in the word before the caret.
@@ -872,7 +913,7 @@ final class KeyboardViewModel: ObservableObject {
             KeyboardSuggestionContext(
                 before: proxy.documentContextBeforeInput,
                 after: proxy.documentContextAfterInput,
-                documentID: proxy.documentIdentifier,
+                documentID: documentIdentifier(for: proxy),
                 selectedText: proxy.selectedText
             )
         }
@@ -1007,7 +1048,8 @@ final class KeyboardViewModel: ObservableObject {
 
     func startContinuousDelete() {
         stopContinuousDelete()
-        guard let documentID = textDocumentProxy?.documentIdentifier else { return }
+        guard let proxy = textDocumentProxy else { return }
+        let documentID = documentIdentifier(for: proxy)
         lastPressCommit = nil
         lastPressContext = nil
         triggerMediumHaptic()
@@ -1029,7 +1071,7 @@ final class KeyboardViewModel: ObservableObject {
             Task { @MainActor in
                 guard let self, self.deleteGeneration == generation,
                       self.backspaceTimer != nil else { return }
-                guard let proxy = self.textDocumentProxy, proxy.documentIdentifier == documentID,
+                guard let proxy = self.textDocumentProxy, self.documentIdentifier(for: proxy) == documentID,
                       proxy.selectedText == nil else {
                     self.stopContinuousDelete()
                     return

@@ -93,6 +93,7 @@ struct DictateView: View {
             .padding(20)
         }
         .background(Color(.systemGroupedBackground))
+        .murmurTabBarClearance()
         .onAppear { selectedLanguageCode = SharedDefaults.selectedLanguages.first ?? "en" }
     }
 
