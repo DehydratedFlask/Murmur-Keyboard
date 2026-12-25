@@ -96,3 +96,32 @@ struct KeyboardSuggestionContext: Equatable {
     let documentID: UUID
     var selectedText: String? = nil
 }
+
+extension KeyboardSuggestionContext {
+    /// Never use a word suffix alone to authorize destructive or delayed edits.
+    func matchesCaret(_ current: Self?) -> Bool {
+        selectedText == nil && self == current
+    }
+}
+
+/// Only the keyboard instance that started recording can authorize automatic
+/// insertion. Losing that evidence permanently switches this result to manual.
+struct DictationDestination {
+    private var origin: KeyboardSuggestionContext?
+    private let sessionID: String
+
+    init(sessionID: String, origin: KeyboardSuggestionContext?) {
+        self.sessionID = sessionID
+        self.origin = origin
+    }
+
+    mutating func observe(_ current: KeyboardSuggestionContext?) {
+        if origin?.matchesCaret(current) != true { origin = nil }
+    }
+
+    mutating func allowsAutomaticInsertion(session: String, current: KeyboardSuggestionContext?, review: Bool) -> Bool {
+        guard session == sessionID else { return false }
+        observe(review ? nil : current)
+        return origin != nil
+    }
+}

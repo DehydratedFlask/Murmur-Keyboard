@@ -60,6 +60,8 @@ struct KeyboardView: View {
             if viewModel.showsDictationPanel {
                 dictationPanel
                     .transition(.opacity)
+            } else if viewModel.showsHistory {
+                historyPanel
             } else {
                 toolbarRow
                 keyboardRows
@@ -114,12 +116,20 @@ struct KeyboardView: View {
 
     // MARK: - Toolbar Row
 
-    /// Floating chrome inside the keyboard card: a quiet status line on the
-    /// left and the white microphone pill on the right, as in Amical's
-    /// keyboard.
+    /// Keep history and dictation available even with a long suggestion.
     private var toolbarRow: some View {
         HStack(spacing: 8) {
             dictationOptionsMenu
+            Button(action: viewModel.openHistory) {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.system(size: 19, weight: .medium))
+                    .foregroundStyle(toolbarForeground)
+                    .frame(width: 40, height: 36)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dictation history")
+            .accessibilityHint("Shows your five most recent saved messages.")
 
             if let suggestion = viewModel.suggestions.first {
                 suggestionChip(suggestion)
@@ -129,6 +139,7 @@ struct KeyboardView: View {
             Spacer(minLength: 8)
 
             dictationPill
+                .fixedSize()
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
@@ -136,8 +147,77 @@ struct KeyboardView: View {
         .frame(height: predictionRowHeight + 12)
     }
 
+    // MARK: - Recent dictations
+
+    private var historyPanel: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Button(action: viewModel.closeHistory) {
+                    Label("Back", systemImage: "chevron.left")
+                        .font(.subheadline.weight(.medium))
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                Spacer()
+            }
+            .overlay {
+                Text("History")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            Divider()
+            if let message = viewModel.historyMessage {
+                Text(message)
+                    .font(.subheadline)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(viewModel.historyItems) { item in
+                            Button {
+                                viewModel.insertHistoryItem(item)
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Text(item.text.trimmingCharacters(in: .whitespacesAndNewlines))
+                                        .font(.body)
+                                        .lineLimit(1)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    Text(item.timestamp, format: Calendar.current.isDateInToday(item.timestamp)
+                                        ? .dateTime.hour().minute() : .dateTime.month(.abbreviated).day())
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(toolbarForeground.opacity(0.65))
+                                        .lineLimit(1)
+                                    Image(systemName: "arrow.turn.down.left")
+                                        .font(.footnote.weight(.semibold))
+                                        .accessibilityHidden(true)
+                                }
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Inserts the full message and returns to the keyboard.")
+                            if item.id != viewModel.historyItems.last?.id { Divider() }
+                        }
+                    }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+            }
+        }
+        .padding(.horizontal, 16)
+        .foregroundStyle(toolbarForeground)
+    }
+
     private var dictationOptionsMenu: some View {
         Menu {
+            if let session = viewModel.pendingSessionID {
+                Button("Dismiss pending dictation", systemImage: "xmark.circle") {
+                    viewModel.dismissPendingDictation(sessionID: session)
+                }
+                .accessibilityHint("Keeps the message in History and restores Start.")
+            }
             Button("Open Murmur", systemImage: "arrow.up.forward.app") { viewModel.openMurmurApp() }
             Menu("Formatting style") {
                 ForEach(["automatic", "general", "chat", "email", "notes", "search", "verbatim"], id: \.self) { style in
@@ -218,8 +298,8 @@ struct KeyboardView: View {
     /// Murmur's waveform mark. It becomes an accent "Insert" pill when a result
     /// is waiting.
     private var dictationPill: some View {
-        Button {
-            viewModel.handleMurmurButtonTap()
+        Button { [session = viewModel.pendingSessionID] in
+            viewModel.handleMurmurButtonTap(displayedSession: session)
         } label: {
             HStack(spacing: 6) {
                 Text(dictationPillTitle)
@@ -1070,7 +1150,8 @@ private struct SpaceInputButton: UIViewRepresentable {
                 isTracking = true
                 lastOffset = 0
                 trackingStartX = recognizer.location(in: button).x
-                button.setTitle("", for: .normal)            case .changed:
+                button.setTitle("", for: .normal)
+            case .changed:
                 let currentX = recognizer.location(in: button).x
                 let offset = Int((currentX - trackingStartX) / 12)
                 let delta = offset - lastOffset

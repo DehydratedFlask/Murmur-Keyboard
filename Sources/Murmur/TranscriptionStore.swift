@@ -39,6 +39,7 @@ final class TranscriptionStore: ObservableObject {
     private var saveGeneration: UInt = 0
     private var loadTask: Task<Void, Never>?
     private var loadFailure: Error?
+    private var clearedDuringLoad = false
 
     init() {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -87,17 +88,15 @@ final class TranscriptionStore: ObservableObject {
             rawText: entry.rawText, polishedText: entry.polishedText
         )
         try await saveDurably(updated)
-        if let pending = SharedDefaults.peekPendingTextPayload(), pending.entryID == entry.id.uuidString {
-            SharedDefaults.setPendingText(text, sessionID: pending.sessionID, entryID: pending.entryID)
+        if let current = entries.first(where: { $0.id == entry.id }) {
+            SharedDefaults.updatePendingText(entryID: entry.id.uuidString, text: current.text)
         }
     }
 
     func delete(_ entry: TranscriptionEntry) {
         entries.removeAll { $0.id == entry.id }
         totalWordCount = max(0, totalWordCount - entry.wordCount)
-        if isLoaded {
-            persist()
-        }
+        historyRemoved()
     }
 
     func delete(at offsets: IndexSet) {
@@ -107,34 +106,70 @@ final class TranscriptionStore: ObservableObject {
         }
         entries.remove(atOffsets: offsets)
         totalWordCount = max(0, totalWordCount - removedWordCount)
-        if isLoaded {
-            persist()
-        }
+        historyRemoved()
     }
 
     /// Removes every transcription. Lifetime word totals are cleared with the
     /// history, which is what the "Delete all history" action promises.
     func deleteAll() {
+        if !isLoaded { clearedDuringLoad = true }
         entries = []
         totalWordCount = 0
-        if isLoaded {
-            persist()
-        }
+        historyRemoved()
     }
 
     /// Drops entries older than the retention window the user picked.
     func applyRetentionPolicy() {
+        guard isLoaded, loadFailure == nil else { return }
         let days = MurmurPreferences.historyRetention.days
-        guard days > 0 else { return }
+        guard days > 0 else {
+            publishKeyboardHistory()
+            return
+        }
         guard let cutoff = Calendar.current.date(byAdding: .day, value: -days, to: Date()) else {
             return
         }
         let kept = entries.filter { $0.timestamp >= cutoff }
-        guard kept.count != entries.count else { return }
+        guard kept.count != entries.count else {
+            // Even when no rows were removed, their expiry dates may have changed.
+            publishKeyboardHistory()
+            return
+        }
         entries = kept
         totalWordCount = kept.reduce(0) { $0 + $1.wordCount }
-        if isLoaded {
-            persist()
+        historyRemoved()
+    }
+
+    private func historyRemoved() {
+        if let pending = SharedDefaults.peekPendingTextPayload(),
+           !entries.contains(where: { $0.id.uuidString == pending.entryID }) {
+            SharedDefaults.finishPending(pending)
+        }
+        // Revoke deleted messages immediately, even if the archive write fails.
+        invalidateKeyboardHistory()
+        if isLoaded { persist() }
+    }
+
+    private func invalidateKeyboardHistory() {
+        if let file = SharedDefaults.keyboardHistory {
+            try? FileManager.default.removeItem(at: file.url)
+        }
+        DarwinNotificationCenter.post(.keyboardHistoryChanged)
+    }
+
+    private func publishKeyboardHistory() {
+        guard let file = SharedDefaults.keyboardHistory else { return }
+        let days = MurmurPreferences.historyRetention.days
+        let rows = entries.lazy.map {
+            KeyboardHistoryItem(id: $0.id, text: $0.text, timestamp: $0.timestamp, retentionDays: days)
+        }
+        do {
+            try file.write(KeyboardHistory.recent(rows, at: Date()))
+            DarwinNotificationCenter.post(.keyboardHistoryChanged)
+        } catch {
+            // A cache failure must not turn a successful archive save into a
+            // failed transcription or leave outdated text on the keyboard.
+            invalidateKeyboardHistory()
         }
     }
 
@@ -168,14 +203,14 @@ final class TranscriptionStore: ObservableObject {
                 // Merge: keep any entries created in-memory before load finished
                 let hasNewInMemoryEntries = !entries.isEmpty
                 let inMemoryIDs = Set(entries.map { $0.id })
-                let diskOnly = loadResult.filter { !inMemoryIDs.contains($0.id) }
+                let diskOnly = clearedDuringLoad ? [] : loadResult.filter { !inMemoryIDs.contains($0.id) }
                 let merged = (entries + diskOnly).sorted { $0.timestamp > $1.timestamp }
                 entries = merged
                 totalWordCount = merged.reduce(0) { $0 + $1.wordCount }
                 isLoaded = true
                 lastError = nil
                 applyRetentionPolicy()
-                if hasNewInMemoryEntries {
+                if hasNewInMemoryEntries || clearedDuringLoad {
                     persist()
                 }
             } catch is CancellationError {
@@ -184,6 +219,7 @@ final class TranscriptionStore: ObservableObject {
             } catch {
                 print("[TranscriptionStore] Failed to load transcriptions: \(error)")
                 isLoaded = true
+                invalidateKeyboardHistory()
                 loadFailure = error
                 lastError = error
             }
@@ -227,8 +263,10 @@ final class TranscriptionStore: ObservableObject {
                     try FileManager.default.moveItem(at: tempURL, to: url)
                 }
                 lastError = nil
+                publishKeyboardHistory()
             } catch {
-                if !(error is CancellationError) {
+                if generation == saveGeneration, !(error is CancellationError) {
+                    invalidateKeyboardHistory()
                     print("[TranscriptionStore] Failed to persist transcriptions: \(error)")
                     self.lastError = error
                 }

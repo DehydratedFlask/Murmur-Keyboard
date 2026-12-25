@@ -14,6 +14,7 @@ class KeyboardViewController: UIInputViewController {
     private var lastTraitRefresh: Date?
     /// A text-change pass is already queued for the next runloop turn.
     private var textChangeScheduled = false
+    private var acceptsInput = false
     private var lastDocumentID: UUID?
 
     /// Stale-session timeout, driven by the app's Session duration setting.
@@ -94,19 +95,15 @@ class KeyboardViewController: UIInputViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        acceptsInput = true
         viewModel.textDocumentProxy = textDocumentProxy
         viewModel.hasFullAccess = hasFullAccess
         SharedDefaults.setFullAccessGranted(hasFullAccess)
         viewModel.showGlobeKey = needsInputModeSwitchKey
         viewModel.invalidateTypingContext()
-        lastDocumentID = textDocumentProxy.documentIdentifier
         lastTraitRefresh = nil
         viewModel.prepareVocabulary()
-        viewModel.autoCapitalize()
-        viewModel.refreshTextTraits(interfaceStyle: traitCollection.userInterfaceStyle)
-        viewModel.restoreActiveDictationSession()
-        viewModel.refreshSharedState()
-        viewModel.refreshSuggestions()
+        processTextChange()
         checkForPendingText()
     }
 
@@ -115,18 +112,18 @@ class KeyboardViewController: UIInputViewController {
         viewModel.textDocumentProxy = textDocumentProxy
         viewModel.hasFullAccess = hasFullAccess
         viewModel.showGlobeKey = needsInputModeSwitchKey
-        viewModel.autoCapitalize()
-        viewModel.refreshTextTraits(interfaceStyle: traitCollection.userInterfaceStyle)
-        viewModel.refreshSharedState()
         startDarwinObservers()
+        checkForPendingText()
         startPendingTextTimer()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        acceptsInput = false
+        viewModel.closeHistory()
+        viewModel.textDocumentProxy = nil
         stopDarwinObservers()
         stopPendingTextTimer()
-        viewModel.stopContinuousDelete()
         viewModel.invalidateTypingContext()
     }
 
@@ -166,6 +163,7 @@ class KeyboardViewController: UIInputViewController {
     }
 
     private func processTextChange() {
+        guard acceptsInput else { return }
         viewModel.textDocumentProxy = textDocumentProxy
 
         guard let snapshot = viewModel.contextSnapshot() else { return }
@@ -197,6 +195,8 @@ class KeyboardViewController: UIInputViewController {
     // MARK: - Pending Text Handling
 
     private func checkForPendingText() {
+        guard acceptsInput, viewModel.hasFullAccess else { return }
+        viewModel.expireHistoryRows()
         viewModel.restoreActiveDictationSession()
 
         if let abandoned = SharedDefaults.consumeAbandonedDictationSession() {
@@ -215,11 +215,11 @@ class KeyboardViewController: UIInputViewController {
             }
         }
 
-        if viewModel.insertPendingDictationIfAvailable() {
+        viewModel.refreshSharedState()
+        if viewModel.hasPendingDictation {
+            viewModel.insertPendingDictationIfAvailable()
             return
         }
-
-        viewModel.refreshSharedState()
 
         if viewModel.activeSessionID != nil,
            viewModel.dictationPhase == .preparing,
@@ -238,6 +238,9 @@ class KeyboardViewController: UIInputViewController {
 
     private func startDarwinObservers() {
         // Listen for instant cross-process signals from the main app
+        DarwinNotificationCenter.observe(.keyboardHistoryChanged) { [weak self] in
+            Task { @MainActor in self?.viewModel.reloadHistory() }
+        }
         DarwinNotificationCenter.observe(.transcriptionReady) { [weak self] in
             Task { @MainActor in
                 self?.checkForPendingText()
@@ -261,6 +264,7 @@ class KeyboardViewController: UIInputViewController {
     }
 
     private func stopDarwinObservers() {
+        DarwinNotificationCenter.removeObserver(.keyboardHistoryChanged)
         DarwinNotificationCenter.removeObserver(.transcriptionReady)
         DarwinNotificationCenter.removeObserver(.dictationAbandoned)
         DarwinNotificationCenter.removeObserver(.modelStateChanged)
@@ -300,7 +304,8 @@ final class KeyboardViewModel: ObservableObject {
     @Published var showGlobeKey = true
     @Published var handoffError: String?
     @Published var isModelWarm = false
-    @Published var hasPendingDictation = false
+    @Published private(set) var pendingSessionID: String?
+    var hasPendingDictation: Bool { pendingSessionID != nil }
     @Published var dictationPhase: DictationPhase = .idle
     @Published var displayedDictationText = ""
     @Published var formattingStyle = SharedDefaults.formattingStyle
@@ -317,7 +322,17 @@ final class KeyboardViewModel: ObservableObject {
     /// The correction the keyboard would make to the word being typed, shown
     /// in the toolbar like Apple's prediction bar.
     @Published var suggestions: [String] = []
-    var activeSessionID: String?
+    @Published private(set) var showsHistory = false
+    @Published private(set) var historyItems: [KeyboardHistoryItem] = []
+    @Published private(set) var historyMessage: String?
+    private var historyTask: Task<Void, Never>?
+    private var historyLocation: KeyboardSuggestionContext?
+    private var destination: DictationDestination?
+    var activeSessionID: String? {
+        didSet {
+            if oldValue != activeSessionID { destination = nil }
+        }
+    }
     private var handoffDismissTask: Task<Void, Never>?
     private var insertionConfirmationTask: Task<Void, Never>?
     private var warmFallbackTask: Task<Void, Never>?
@@ -337,7 +352,8 @@ final class KeyboardViewModel: ObservableObject {
     private var deleteGeneration: UInt64 = 0
 
     // Double-space period shortcut
-    private var lastSpaceTime: Date?
+    private var lastSpace: (date: Date, context: KeyboardSuggestionContext)?
+    private var layoutDocumentID: UUID?
     private var lastShiftTapTime: Date?
 
     /// The autocorrection that a single delete press can still undo, exactly as
@@ -379,19 +395,15 @@ final class KeyboardViewModel: ObservableObject {
             isModelWarm = newModelWarm
         }
 
-        let payload = SharedDefaults.peekPendingTextPayload()
-        let canPaste = payload.map { payload in
-            guard let activeSessionID else { return false }
-            return payload.sessionID == nil || payload.sessionID == activeSessionID
-        } ?? false
-        if hasPendingDictation != canPaste {
-            hasPendingDictation = canPaste
-        }
+        let payload = hasFullAccess ? SharedDefaults.peekPendingTextPayload() : nil
+        let canPaste = payload != nil && payload?.sessionID == activeSessionID
+        let sessionToInsert = canPaste ? payload?.sessionID : nil
+        if pendingSessionID != sessionToInsert { pendingSessionID = sessionToInsert }
 
         let sharedState = SharedDefaults.dictationState()
         let newPhase: DictationPhase
-        if let activeSessionID,
-           sharedState.sessionID == nil || sharedState.sessionID == activeSessionID {
+        if hasFullAccess, let activeSessionID, sharedState.sessionID == activeSessionID,
+           sharedState.phase != .ready || canPaste {
             newPhase = sharedState.phase
         } else {
             newPhase = .idle
@@ -399,13 +411,14 @@ final class KeyboardViewModel: ObservableObject {
         if dictationPhase != newPhase {
             dictationPhase = newPhase
         }
+        if showsHistory && (showsDictationPanel || !hasFullAccess) { closeHistory() }
         let text = canPaste ? (payload?.text ?? "") : SharedDefaults.livePreview(sessionID: activeSessionID)
         if displayedDictationText != text { displayedDictationText = text }
     }
 
     func restoreActiveDictationSession() {
-        guard activeSessionID == nil else { return }
-        activeSessionID = SharedDefaults.currentDictationSessionID()
+        let session = hasFullAccess ? SharedDefaults.currentDictationSessionID() : nil
+        if activeSessionID != session { activeSessionID = session }
     }
 
     func refreshTextTraits(
@@ -450,6 +463,9 @@ final class KeyboardViewModel: ObservableObject {
         let newReturnKeyEnabled =
             !newEnablesReturnKeyAutomatically || !documentContext.isEmpty
 
+        let documentID = textDocumentProxy?.documentIdentifier
+        let resetLayout = layoutDocumentID != documentID || keyboardType != newKeyboardType
+        layoutDocumentID = documentID
         if keyboardType != newKeyboardType { keyboardType = newKeyboardType }
         if returnKeyType != newReturnKeyType { returnKeyType = newReturnKeyType }
         if autocapitalizationType != newAutocapitalizationType {
@@ -463,13 +479,14 @@ final class KeyboardViewModel: ObservableObject {
             returnKeyEnabled = newReturnKeyEnabled
         }
 
+        guard resetLayout else { return }
+        showSymbols = false
         switch newKeyboardType {
         case .numberPad, .decimalPad, .phonePad, .namePhonePad,
              .asciiCapableNumberPad:
             showNumbers = true
-            showSymbols = false
         default:
-            break
+            showNumbers = false
         }
     }
 
@@ -579,12 +596,6 @@ final class KeyboardViewModel: ObservableObject {
         }
     }
 
-    private func proxyContextAfter(_ proxy: UITextDocumentProxy? = nil) -> String? {
-        KeyboardPerformance.measure("ProxyContext") {
-            (proxy ?? textDocumentProxy)?.documentContextAfterInput
-        }
-    }
-
     private func insertIntoProxy(_ text: String, proxy: UITextDocumentProxy? = nil) {
         invalidateSuggestions()
         KeyboardPerformance.measure("ProxyInsert") {
@@ -612,7 +623,7 @@ final class KeyboardViewModel: ObservableObject {
                 ? text.uppercased()
                 : text.lowercased()
         insertIntoProxy(textToInsert)
-        lastSpaceTime = nil
+        lastSpace = nil
         lastCorrection = nil
 
         // Auto-unshift after typing a letter (unless caps lock)
@@ -626,15 +637,15 @@ final class KeyboardViewModel: ObservableObject {
     func insertCharacter(_ character: String, pressToken: UUID = UUID()) {
         retractedPress = nil
         if Self.punctuationCommittingWord.contains(character) {
-            autocorrectTrailingWord()
+            let snapshot = contextSnapshot()
+            autocorrectTrailingWord(in: snapshot)
             // Apple drops a space typed just before punctuation: "Hello ,"
             // becomes "Hello,".
-            removeSpaceBeforePunctuation()
-        } else {
-            lastCorrection = nil
+            removeSpaceBeforePunctuation(in: snapshot)
         }
         insertIntoProxy(character)
-        lastSpaceTime = nil
+        lastCorrection = nil
+        lastSpace = nil
         lastPressContext = nil
         lastPressCommit = textDocumentProxy.map {
             KeyboardPressCommit(token: pressToken, text: character, documentID: $0.documentIdentifier)
@@ -643,9 +654,9 @@ final class KeyboardViewModel: ObservableObject {
 
     /// Removes the single space before a punctuation mark, as the system
     /// keyboard does, but only when a word (or a closing bracket) precedes it.
-    private func removeSpaceBeforePunctuation() {
-        guard let proxy = textDocumentProxy,
-              let context = proxyContextBefore(proxy),
+    private func removeSpaceBeforePunctuation(in snapshot: KeyboardSuggestionContext?) {
+        guard let proxy = textDocumentProxy, let snapshot, snapshot.selectedText == nil,
+              let context = snapshot.before,
               context.hasSuffix(" ")
         else { return }
 
@@ -671,7 +682,7 @@ final class KeyboardViewModel: ObservableObject {
         retractedPress = nil
         let resolved = uppercase ? character.uppercased() : character.lowercased()
         insertIntoProxy(resolved)
-        lastSpaceTime = nil
+        lastSpace = nil
         lastPressContext = nil
         lastPressCommit = textDocumentProxy.map {
             KeyboardPressCommit(token: pressToken, text: resolved, documentID: $0.documentIdentifier)
@@ -699,7 +710,7 @@ final class KeyboardViewModel: ObservableObject {
         invalidateSuggestions()
         for _ in 0..<committed.text.count { deleteFromProxy() }
         retractedPress = committed
-        lastSpaceTime = nil
+        lastSpace = nil
         return true
     }
 
@@ -709,7 +720,7 @@ final class KeyboardViewModel: ObservableObject {
         if !revertLastCorrection() {
             deleteFromProxy()
         }
-        lastSpaceTime = nil
+        lastSpace = nil
     }
 
     func insertSpace() {
@@ -717,34 +728,34 @@ final class KeyboardViewModel: ObservableObject {
         lastPressContext = nil
         // Double-space period shortcut (matches Apple behavior)
         let now = Date()
-        let context = proxyContextBefore() ?? ""
-        if let last = lastSpaceTime,
-           now.timeIntervalSince(last) < 0.3,
-           canReplaceDoubleSpace(in: context) {
+        let snapshot = contextSnapshot()
+        if let lastSpace, now.timeIntervalSince(lastSpace.date) < 0.3,
+           lastSpace.context.matchesCaret(snapshot),
+           canReplaceDoubleSpace(in: snapshot?.before ?? "") {
             lastCorrection = nil
             deleteFromProxy()
             insertIntoProxy(". ")
-            lastSpaceTime = nil
+            self.lastSpace = nil
             autoCapitalize()
-            refreshSuggestions()
             return
         }
 
-        autocorrectTrailingWord()
+        autocorrectTrailingWord(in: snapshot)
         insertIntoProxy(" ")
-        lastSpaceTime = now
-        autoCapitalize()
-        refreshSuggestions()
+        let result = contextSnapshot()
+        lastSpace = result.map { (now, $0) }
+        lastCorrection?.context = result
+        autoCapitalize(context: result?.before ?? "")
     }
 
     func insertReturn() {
         lastPressCommit = nil
         lastPressContext = nil
-        autocorrectTrailingWord()
+        autocorrectTrailingWord(in: contextSnapshot())
         insertIntoProxy("\n")
-        lastSpaceTime = nil
+        lastCorrection = nil
+        lastSpace = nil
         autoCapitalize()
-        refreshSuggestions()
     }
 
     // MARK: - Autocorrection
@@ -761,6 +772,7 @@ final class KeyboardViewModel: ObservableObject {
         let original: String
         let replacement: String
         let date: Date
+        var context: KeyboardSuggestionContext?
     }
 
     private static let punctuationCommittingWord: Set<String> = [
@@ -796,13 +808,13 @@ final class KeyboardViewModel: ObservableObject {
     }
 
     /// Replaces an obvious typo in the word before the caret.
-    private func autocorrectTrailingWord() {
+    private func autocorrectTrailingWord(in snapshot: KeyboardSuggestionContext?) {
         lastCorrection = nil
 
         guard supportsCorrection,
               let proxy = textDocumentProxy,
-              proxy.selectedText == nil,
-              let context = proxyContextBefore(proxy),
+              let snapshot, snapshot.selectedText == nil,
+              let context = snapshot.before,
               let word = Self.trailingWord(in: context),
               let replacement = correction(for: word),
               replacement != word
@@ -828,7 +840,8 @@ final class KeyboardViewModel: ObservableObject {
 
         guard Date().timeIntervalSince(correction.date) < 4,
               let proxy = textDocumentProxy,
-              let context = proxyContextBefore(proxy)
+              let expected = correction.context, expected.matchesCaret(contextSnapshot()),
+              let context = expected.before
         else { return false }
 
         let hasTrailingSpace = context.hasSuffix(" ")
@@ -876,6 +889,10 @@ final class KeyboardViewModel: ObservableObject {
     /// Reuse the controller's deferred snapshot to detect cursor / host edits
     /// while a key is held, without adding a proxy context read per key-down.
     func observeTypingContext(_ snapshot: KeyboardSuggestionContext) {
+        destination?.observe(snapshot)
+        if showsHistory, historyLocation != snapshot { closeHistory() }
+        if lastSpace?.context != snapshot { lastSpace = nil }
+        if lastCorrection?.context != snapshot { lastCorrection = nil }
         guard let committed = lastPressCommit else { return }
         guard snapshot.selectedText == nil,
               committed.canRetract(token: committed.token, documentID: snapshot.documentID, context: snapshot.before ?? ""),
@@ -889,11 +906,13 @@ final class KeyboardViewModel: ObservableObject {
     }
 
     func invalidateTypingContext() {
+        stopContinuousDelete()
+        lastShiftTapTime = nil
         retractedPress = nil
         lastPressCommit = nil
         lastPressContext = nil
         lastCorrection = nil
-        lastSpaceTime = nil
+        lastSpace = nil
         invalidateSuggestions()
     }
 
@@ -936,8 +955,8 @@ final class KeyboardViewModel: ObservableObject {
         lastPressContext = nil
         for _ in 0..<word.count { deleteFromProxy(proxy) }
         insertIntoProxy(suggestion, proxy: proxy)
-        lastCorrection = Correction(original: word, replacement: suggestion, date: Date())
-        lastSpaceTime = nil
+        lastCorrection = Correction(original: word, replacement: suggestion, date: Date(), context: contextSnapshot())
+        lastSpace = nil
         autoCapitalize()
     }
 
@@ -988,13 +1007,14 @@ final class KeyboardViewModel: ObservableObject {
 
     func startContinuousDelete() {
         stopContinuousDelete()
+        guard let documentID = textDocumentProxy?.documentIdentifier else { return }
         lastPressCommit = nil
         lastPressContext = nil
         triggerMediumHaptic()
         if !revertLastCorrection() {
             deleteFromProxy()
         }
-        lastSpaceTime = nil
+        lastSpace = nil
 
         // Apple's keyboard: one character on touch-down, then a held key repeats
         // at a steady rate after a short delay. It never jumps to deleting whole
@@ -1009,7 +1029,12 @@ final class KeyboardViewModel: ObservableObject {
             Task { @MainActor in
                 guard let self, self.deleteGeneration == generation,
                       self.backspaceTimer != nil else { return }
-                self.deleteFromProxy()
+                guard let proxy = self.textDocumentProxy, proxy.documentIdentifier == documentID,
+                      proxy.selectedText == nil else {
+                    self.stopContinuousDelete()
+                    return
+                }
+                self.deleteFromProxy(proxy)
             }
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -1079,9 +1104,107 @@ final class KeyboardViewModel: ObservableObject {
         }
     }
 
+    // MARK: - Keyboard history
+
+    func openHistory() {
+        guard hasFullAccess else {
+            presentHandoffError("Allow Full Access in Keyboard Settings to see Murmur history.")
+            return
+        }
+        guard !showsDictationPanel, let context = contextSnapshot() else { return }
+        invalidateTypingContext()
+        destination = nil
+        historyLocation = context
+        showsHistory = true
+        reloadHistory()
+    }
+
+    func closeHistory() {
+        historyTask?.cancel()
+        historyTask = nil
+        historyLocation = nil
+        historyItems = []
+        historyMessage = nil
+        showsHistory = false
+    }
+
+    func reloadHistory() {
+        guard showsHistory else { return }
+        historyTask?.cancel()
+        historyItems = []
+        historyMessage = "Loading history…"
+        readHistory(selecting: nil)
+    }
+
+    func insertHistoryItem(_ item: KeyboardHistoryItem) {
+        guard showsHistory, historyTask == nil, historyItems.contains(item) else { return }
+        readHistory(selecting: item)
+    }
+
+    /// Re-read on tap so a stale preview cannot restore deleted or edited text.
+    /// Only the currently visible panel may deliver the result of a read.
+    private func readHistory(selecting item: KeyboardHistoryItem?) {
+        guard hasFullAccess, let file = SharedDefaults.keyboardHistory else {
+            closeHistory()
+            presentHandoffError("Murmur history is unavailable. Check Full Access in Keyboard Settings.")
+            return
+        }
+        historyTask = Task { [weak self] in
+            let rows = await Task.detached(priority: .userInitiated) {
+                try? file.read()
+            }.value
+            guard let self, !Task.isCancelled, self.showsHistory else { return }
+            self.historyTask = nil
+            guard self.hasFullAccess, !self.showsDictationPanel,
+                  let location = self.historyLocation, self.contextSnapshot() == location,
+                  let proxy = self.textDocumentProxy else {
+                self.closeHistory()
+                return
+            }
+            guard let rows else {
+                self.historyItems = []
+                self.historyMessage = "Open Murmur to refresh your history."
+                return
+            }
+            self.historyItems = rows
+            self.historyMessage = rows.isEmpty ? "No saved dictations yet" : nil
+            guard let item else { return }
+            switch item.selection(in: rows, pending: SharedDefaults.peekPendingTextPayload(), at: Date()) {
+            case .refresh:
+                return
+            case .insert:
+                break
+            case .finishPending(let pending):
+                guard SharedDefaults.finishPending(pending) else {
+                    self.reloadHistory()
+                    return
+                }
+                self.activeSessionID = nil
+            }
+            self.closeHistory()
+            self.insertTranscript(item.text, into: proxy)
+        }
+    }
+
+    func expireHistoryRows() {
+        guard showsHistory, historyItems.contains(where: { !$0.isAvailable(at: Date()) }) else { return }
+        reloadHistory()
+    }
+
     // MARK: - Dictation
 
-    func handleMurmurButtonTap() {
+    func dismissPendingDictation(sessionID: String) {
+        guard let result = SharedDefaults.peekPendingTextPayload(),
+              result.sessionID == sessionID, SharedDefaults.finishPending(result) else {
+            refreshSharedState()
+            return
+        }
+        activeSessionID = nil
+        refreshSharedState()
+    }
+
+    func handleMurmurButtonTap(displayedSession: String?) {
+        restoreActiveDictationSession()
         refreshSharedState()
         guard hasFullAccess else {
             // A dead control teaches nothing; explain the missing switch.
@@ -1093,6 +1216,9 @@ final class KeyboardViewModel: ObservableObject {
             )
             return
         }
+        // A pending result can expire between rendering Insert and the tap.
+        // Do not turn that tap into a new recording, or Start into an insertion.
+        guard displayedSession == pendingSessionID else { return }
         if hasPendingDictation {
             _ = insertPendingDictationIfAvailable(confirmed: true)
             return
@@ -1115,30 +1241,38 @@ final class KeyboardViewModel: ObservableObject {
 
     @discardableResult
     func insertPendingDictationIfAvailable(confirmed: Bool = false) -> Bool {
-        guard confirmed || !SharedDefaults.reviewBeforeInsertion else {
-            refreshSharedState()
-            return false
+        guard hasFullAccess, let activeSessionID, !showsHistory else { return false }
+        if !confirmed {
+            guard destination?.allowsAutomaticInsertion(
+                session: activeSessionID, current: contextSnapshot(), review: SharedDefaults.reviewBeforeInsertion
+            ) == true else {
+                destination = nil
+                return false
+            }
         }
         guard let payload = SharedDefaults.peekPendingTextPayload(),
-              let activeSessionID,
-              payload.sessionID == nil || payload.sessionID == activeSessionID,
-              let consumed = SharedDefaults.consumePendingTextPayload()
-        else {
+              payload.sessionID == activeSessionID else { return false }
+        guard let proxy = textDocumentProxy else {
+            destination = nil
+            return false
+        }
+        let text = textForInsertion(payload.text)
+        guard SharedDefaults.finishPending(payload) else {
             refreshSharedState()
             return false
         }
-
-        triggerMediumHaptic()
-        lastPressCommit = nil
-        lastPressContext = nil
-        insertIntoProxy(textForInsertion(consumed.text))
-        SharedDefaults.clearDictationSession()
         self.activeSessionID = nil
+        insertTranscript(text, into: proxy)
+        return true
+    }
+
+    private func insertTranscript(_ text: String, into proxy: UITextDocumentProxy) {
+        invalidateTypingContext()
+        triggerMediumHaptic()
+        insertIntoProxy(text, proxy: proxy)
         refreshSharedState()
         autoCapitalize()
-        refreshSuggestions()
         confirmInsertion()
-        return true
     }
 
     private func confirmInsertion() {
@@ -1324,14 +1458,19 @@ final class KeyboardViewModel: ObservableObject {
 
         // Hand the formatter the two things only the keyboard knows: which
         // kind of field this is, and the text around the cursor.
+        let origin = contextSnapshot()
         SharedDefaults.setDictationContext(
             surface: dictationSurfaceHint,
-            before: dictationSnippet(proxyContextBefore()),
-            after: dictationSnippet(proxyContextAfter())
+            before: dictationSnippet(origin?.before),
+            after: dictationSnippet(origin?.after)
         )
 
         let sessionID = UUID().uuidString
         activeSessionID = sessionID
+        // Both context strings can be nil in an empty field. A nonempty
+        // field withholding both strings cannot identify the original caret.
+        let hidden = origin?.before == nil && origin?.after == nil && textDocumentProxy?.hasText != false
+        destination = DictationDestination(sessionID: sessionID, origin: hidden ? nil : origin)
         SharedDefaults.beginDictationSession(sessionID: sessionID)
         SharedDefaults.setDictationRequested(true)
 

@@ -73,7 +73,21 @@ handoff:
 4. Speak in Murmur, then swipe back to your app — swipe right from the left
    edge, or tap the back link in the top-left corner. Murmur keeps listening in
    the background.
-5. Tap the checkmark on Murmur's keyboard and the polished result appears.
+5. Tap the checkmark on Murmur's keyboard. With review off, the result is inserted automatically when the keyboard can confirm the original field and cursor. Otherwise tap **Insert** within 15 minutes. Review mode always waits for confirmation.
+
+### Reuse a recent transcription
+
+Open the updated Murmur app once to load your existing history. On the keyboard,
+tap the clock beside the sliders to see the five newest saved messages, including
+voice notes and clipboard captures. Tap a preview to insert the full saved text,
+or tap **Back** to return to typing. This feature requires Full Access.
+
+To start another recording without inserting a pending result, open the sliders
+menu and tap **Dismiss pending dictation**. The message stays in History.
+
+The 15-minute limit applies to the pending **Insert** action. History follows
+**Settings → Dictation history**. Editing a message updates its text without
+moving it to the top. Deleting a message also removes it from keyboard History.
 
 ## Personal dictionary
 

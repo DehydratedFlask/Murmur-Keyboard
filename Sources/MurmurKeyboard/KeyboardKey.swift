@@ -284,8 +284,12 @@ final class MurmurKeyCapView: UIView {
 
         if paletteView != nil {
             let alternatives = pressStyle?.alternatives ?? []
-            if selectedAlternate >= 0, selectedAlternate < alternatives.count {
-                onInsert?(alternatives[selectedAlternate], pressToken)
+            if alternatives.indices.contains(selectedAlternate) {
+                let choice = alternatives[selectedAlternate]
+                if choice != pressStyle?.insertText,
+                   !hasCommittedPress || onRetract?(pressToken) == true {
+                    onInsert?(choice, pressToken)
+                }
             }
         } else if style.insertText == nil, !isCancelled {
             // Mode keys (shift, 123, return) act on release, unless the finger
@@ -358,15 +362,8 @@ final class MurmurKeyCapView: UIView {
     }
 
     private func showPalette() {
-        // The base character was already typed on touch-down; take it back so
-        // the accent the user picks replaces it rather than following it.
-        if hasCommittedPress {
-            hasCommittedPress = false
-            guard onRetract?(pressToken) == true else {
-                finishTouch()
-                return
-            }
-        }
+        // Keep the base character until a valid choice is committed. UIKit
+        // may cancel the touch while this palette is visible.
         let heldStyle = pressStyle ?? style
         let palette = paletteView ?? KeyPaletteView()
         palette.configure(

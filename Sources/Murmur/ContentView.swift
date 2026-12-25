@@ -820,7 +820,7 @@ struct SettingsView: View {
                 Button("Open keyboard settings", systemImage: "keyboard") {
                     if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                 }
-                Text("Enable Murmur in Settings → General → Keyboard → Keyboards, then allow Full Access for app-to-keyboard dictation exchange. Cloud recognition is optional.")
+                Text("Enable Murmur in Settings → General → Keyboard → Keyboards, then allow Full Access for dictation and the five most recent saved messages. Cloud recognition is optional.")
                     .font(.footnote).foregroundStyle(.secondary)
                 Toggle(isOn: $keyHapticsEnabled) {
                     settingsRow(
@@ -1808,7 +1808,7 @@ private struct HistoryRetentionView: View {
             } header: {
                 Text("Keep history for")
             } footer: {
-                Text("Older transcriptions are automatically deleted after this window. Lifetime word totals are unaffected.")
+                Text("This setting also applies to the five recent messages on your keyboard. The pending Insert button expires after 15 minutes.")
             }
 
             Section {

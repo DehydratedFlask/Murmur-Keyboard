@@ -4,7 +4,7 @@ import Foundation
 /// cross-process signaling between the main Murmur app and the keyboard extension.
 ///
 /// Darwin notifications carry **no payload** — they are pure signals.
-/// All data continues to live in the App Group UserDefaults via `SharedDefaults`.
+/// Data lives in the App Group preferences and the protected history file.
 ///
 /// Usage:
 ///   DarwinNotificationCenter.post(.transcriptionReady)
@@ -20,6 +20,8 @@ enum DarwinNotificationCenter {
 
         /// App → Keyboard: "Transcription result is ready in SharedDefaults."
         case transcriptionReady = "com.murmur.darwin.transcriptionReady"
+
+        case keyboardHistoryChanged = "com.murmur.darwin.keyboardHistoryChanged"
 
         /// App → Keyboard: "Dictation was abandoned / failed."
         case dictationAbandoned = "com.murmur.darwin.dictationAbandoned"

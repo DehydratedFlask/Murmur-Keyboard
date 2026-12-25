@@ -48,7 +48,7 @@ let package = Package(
             name: "MurmurKeyboardTyping",
             path: "Sources/Shared",
             exclude: ["SharedDefaults.swift", "DarwinNotificationCenter.swift"],
-            sources: ["KeyboardTypingPolicy.swift"]
+            sources: ["KeyboardTypingPolicy.swift", "KeyboardHistory.swift"]
         ),
         .testTarget(
             name: "MurmurRuntimeTests",

@@ -156,7 +156,7 @@ struct OnboardingView: View {
 
             VStack(alignment: .leading, spacing: 12) {
                 Text("1. Open iOS Settings → General → Keyboard → Keyboards → Add New Keyboard, then choose Murmur.")
-                Text("2. Tap Murmur and turn on Allow Full Access so the keyboard can exchange dictation with the app.")
+                Text("2. Tap Murmur and turn on Allow Full Access to insert dictation and access your five most recent saved messages from the keyboard.")
                 Text("3. Tap the field below, then touch and hold the globe key to choose Murmur.")
             }
             .font(.subheadline)

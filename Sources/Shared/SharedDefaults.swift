@@ -20,14 +20,12 @@ enum SharedDefaults {
 
     // MARK: - Keys
 
-    /// Key for the transcribed text waiting to be inserted by the keyboard.
     private static let pendingTextKey = "pendingTranscribedText"
 
-    /// Key for the timestamp of the last transcription (used to avoid stale reads).
-    private static let pendingTextTimestampKey = "pendingTranscribedTextTimestamp"
-
-    /// Key for the session ID associated with the pending transcription.
-    private static let pendingTextSessionIDKey = "pendingTranscribedTextSessionID"
+    static var keyboardHistory: KeyboardHistory? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID)
+            .map { KeyboardHistory(url: $0.appendingPathComponent("keyboard-history.json")) }
+    }
 
     /// Key to signal that the keyboard initiated a dictation request.
     private static let dictationRequestedKey = "dictationRequested"
@@ -64,8 +62,6 @@ enum SharedDefaults {
 
     /// Optional human-readable progress text while the model is loading.
     private static let modelLoadingProgressKey = "modelLoadingProgress"
-
-    private static let pendingTextTTL: TimeInterval = 60
 
     /// How long a keyboard dictation session stays valid between dictations.
     /// Written by the app from Settings › Session duration.
@@ -203,64 +199,70 @@ enum SharedDefaults {
 
     // MARK: - Pending Text
 
-    /// Stores transcribed text for the keyboard extension to pick up.
-    static func setPendingText(_ text: String, sessionID: String? = nil, entryID: String? = nil) {
-        if let entryID { suite.set(entryID, forKey: "pendingTextEntryID") }
-        else { suite.removeObject(forKey: "pendingTextEntryID") }
-        suite.set(text, forKey: pendingTextKey)
-        suite.set(Date().timeIntervalSince1970, forKey: pendingTextTimestampKey)
-        if let sessionID {
-            suite.set(sessionID, forKey: pendingTextSessionIDKey)
-        } else {
-            suite.removeObject(forKey: pendingTextSessionIDKey)
-        }
+    /// Publish text, identity and deadline together. An edit must not restart
+    /// the clock or resurrect a result the keyboard already consumed.
+    static func setPendingText(_ text: String, sessionID: String, entryID: String) {
+        guard suite.string(forKey: dictationSessionIDKey) == sessionID else { return }
+        let payload = PendingTextPayload(text: text, sessionID: sessionID, entryID: entryID, timestamp: Date())
+        storePending(payload)
         setDictationPhase(.ready, sessionID: sessionID)
-        // Signal the keyboard that a transcription result is available
         DarwinNotificationCenter.post(.transcriptionReady)
     }
 
-    /// Reads and clears the pending transcribed text.
-    /// Automatic handoff expires after a minute; explicit review allows fifteen minutes.
-    static func consumePendingText() -> String? {
-        consumePendingTextPayload()?.text
+    static func updatePendingText(entryID: String, text: String) {
+        guard let pending = peekPendingTextPayload(), pending.entryID == entryID else { return }
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            finishPending(pending)
+            return
+        }
+        storePending(pending.edited(text))
+        DarwinNotificationCenter.post(.transcriptionReady)
     }
 
-    static func consumePendingTextPayload() -> PendingTextPayload? {
-        guard let payload = peekPendingTextPayload() else { return nil }
-        clearPendingText()
-        return payload
+    private static func storePending(_ payload: PendingTextPayload) {
+        suite.set(try? JSONEncoder().encode(payload), forKey: pendingTextKey)
     }
 
-    /// Peeks at pending text without consuming it.
-    static func peekPendingText() -> String? {
-        peekPendingTextPayload()?.text
+    private static func storedPending() -> PendingTextPayload? {
+        if let data = suite.data(forKey: pendingTextKey) {
+            return try? JSONDecoder().decode(PendingTextPayload.self, from: data)
+        }
+        // A result may still be waiting when the user upgrades.
+        guard let text = suite.string(forKey: pendingTextKey),
+              let session = suite.string(forKey: "pendingTranscribedTextSessionID"),
+              let entry = suite.string(forKey: "pendingTextEntryID") else { return nil }
+        return PendingTextPayload(text: text, sessionID: session, entryID: entry,
+            timestamp: Date(timeIntervalSince1970: suite.double(forKey: "pendingTranscribedTextTimestamp")))
     }
 
     static func peekPendingTextPayload() -> PendingTextPayload? {
-        guard let text = suite.string(forKey: pendingTextKey), !text.isEmpty else {
+        guard let session = suite.string(forKey: dictationSessionIDKey) else { return nil }
+        let state = dictationState()
+        guard state.phase == .ready, state.sessionID == session else { return nil }
+        guard let pending = storedPending(), pending.isValid(at: Date(), for: session) else {
+            // A missing timestamp or a deleted result must not leave Start inert.
+            if suite.string(forKey: dictationSessionIDKey) == session {
+                clearPendingText()
+                clearDictationSession()
+            }
             return nil
         }
-        let timestamp = suite.double(forKey: pendingTextTimestampKey)
-        let age = Date().timeIntervalSince1970 - timestamp
-        let lifetime = reviewBeforeInsertion ? 15 * 60.0 : pendingTextTTL
-        guard age < lifetime else {
-            clearPendingText()
-            return nil
-        }
-        return PendingTextPayload(
-            text: text,
-            sessionID: suite.string(forKey: pendingTextSessionIDKey),
-            entryID: suite.string(forKey: "pendingTextEntryID"),
-            timestamp: Date(timeIntervalSince1970: timestamp)
-        )
+        return pending
     }
 
-    /// Clears any pending transcribed text.
+    @discardableResult
+    static func finishPending(_ expected: PendingTextPayload) -> Bool {
+        guard peekPendingTextPayload() == expected else { return false }
+        clearPendingText()
+        clearDictationSession()
+        return true
+    }
+
     static func clearPendingText() {
-        suite.removeObject(forKey: "pendingTextEntryID")
         suite.removeObject(forKey: pendingTextKey)
-        suite.removeObject(forKey: pendingTextTimestampKey)
-        suite.removeObject(forKey: pendingTextSessionIDKey)
+        suite.removeObject(forKey: "pendingTextEntryID")
+        suite.removeObject(forKey: "pendingTranscribedTextTimestamp")
+        suite.removeObject(forKey: "pendingTranscribedTextSessionID")
     }
 
     // MARK: - Dictation Request Flag
@@ -300,15 +302,14 @@ enum SharedDefaults {
         }
 
         let phase = dictationState().phase
-        let timestamp = phase == .ready
-            ? suite.double(forKey: pendingTextTimestampKey)
-            : suite.double(forKey: dictationSessionTimestampKey)
+        if phase == .ready {
+            return peekPendingTextPayload()?.sessionID
+        }
+        let timestamp = suite.double(forKey: dictationSessionTimestampKey)
         let lifetime: TimeInterval
         switch phase {
         case .recording, .paused, .processing:
             lifetime = 60 * 60
-        case .ready:
-            lifetime = reviewBeforeInsertion ? 15 * 60 : pendingTextTTL
         default:
             lifetime = TimeInterval(dictationSessionDurationMinutes() * 60)
         }
@@ -520,13 +521,6 @@ enum SharedDefaults {
 
         return (surface, before, after)
     }
-}
-
-struct PendingTextPayload: Sendable {
-    let text: String
-    let sessionID: String?
-    let entryID: String?
-    let timestamp: Date
 }
 
 struct AbandonedSessionPayload: Sendable {

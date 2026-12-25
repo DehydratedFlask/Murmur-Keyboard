@@ -1,6 +1,6 @@
 # Murmur - Privacy Policy
 
-**Last updated:** November 13, 2026
+**Last updated:** December 24, 2026
 
 ## Overview
 
@@ -50,14 +50,13 @@ You can disable cloud dictation at any time in Settings.
 
 ## Keyboard Extension and Full Access
 
-Murmur includes a custom keyboard extension. The keyboard extension:
+The keyboard does not log keystrokes or send typed or dictated text off your device. **Full Access** lets it exchange data with the Murmur app through a shared container on your device. Murmur does not use Full Access for advertising, analytics, remote processing, or tracking.
 
-- Does **not** log keystrokes
-- Does **not** transmit typed text or dictated text off-device
-- Uses the App Group shared container only to pass transcribed text from the main app to the keyboard on your device
-- Stores that handoff text temporarily on-device and automatically clears stale handoff data after a short period
+The keyboard uses the current field and nearby text to check where to insert a result. If it cannot confirm the original location, it waits for you to tap **Insert**. A pending result is available for up to 15 minutes after transcription. Inserting it or dismissing it ends that handoff sooner.
 
-Murmur may ask you to enable **Full Access** for the keyboard. This is required for the keyboard extension to communicate with the main app through the shared container and insert the result back into the active text field. Murmur does **not** use Full Access for advertising, analytics, remote processing, or tracking.
+For **History**, Murmur keeps a protected local copy of up to five recent saved transcriptions, including voice notes and clipboard captures. It contains each message’s current text, identifier, time and expiration date when applicable. It excludes audio, earlier drafts and the surrounding text from other apps. The keyboard shows previews only when you open History.
+
+History follows your retention setting independently of the 15-minute handoff. Edits and deletions in Murmur update the keyboard list. Use **Settings → Dictation history → Delete all history** to clear saved messages from both.
 
 ## Model Download
 
