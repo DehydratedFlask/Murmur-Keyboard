@@ -1,6 +1,6 @@
 <div align="center">
 
-# Murmur 3.1
+# Murmur 3.1.1
 
 **The voice keyboard that speaks *your* language.**
 On-device Whisper transcription, polished into the text you meant to write — never a verbatim dump of pauses and stutters.
