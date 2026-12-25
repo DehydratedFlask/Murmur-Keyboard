@@ -5,6 +5,19 @@ import FoundationModels
 
 // MARK: - Accent colour
 
+/// Clears the floating tab bar so the last rows stay visible and tappable.
+private let murmurTabBarClearanceHeight: CGFloat = 88
+
+extension View {
+    func murmurTabBarClearance() -> some View {
+        safeAreaInset(edge: .bottom, spacing: 0) {
+            Color.clear
+                .frame(height: murmurTabBarClearanceHeight)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
 private let murmurAccent = Color(red: 0.39, green: 0.28, blue: 0.95)
 private let murmurAccentSecondary = Color(red: 0.53, green: 0.44, blue: 1.0)
 private let murmurCardShadow = Color.black.opacity(0.16)
@@ -70,37 +83,36 @@ struct ContentView: View {
     private var draftStore: RecordingDraftStore { capture.draftStore }
 
     var body: some View {
-        ZStack {
-            TabView(selection: $selectedTab) {
-                NavigationStack {
-                    DictateView(capture: capture, showHistory: { selectedTab = .history },
-                                showSettings: { selectedTab = .settings })
-                        .navigationTitle("Dictate")
-                }
-                .tabItem { Label("Dictate", systemImage: "mic") }
-                .tag(MurmurTab.dictate)
-
-                NavigationStack {
-                    transcriptionList
-                        .navigationTitle("History")
-                        .toolbar {
-                            if recorder.isRecording || capture.isProcessing {
-                                Button("Current dictation", systemImage: "waveform") { selectedTab = .dictate }
-                            }
-                        }
-                }
-                .tabItem { Label("History", systemImage: "clock") }
-                .tag(MurmurTab.history)
-
-                NavigationStack {
-                    SettingsView(transcriptionService: transcriptionService, store: store,
-                                 snippetStore: capture.snippetStore)
-                }
-                .tabItem { Label("Settings", systemImage: "gearshape") }
-                .tag(MurmurTab.settings)
+        TabView(selection: $selectedTab) {
+            NavigationStack {
+                DictateView(capture: capture, showHistory: { selectedTab = .history },
+                            showSettings: { selectedTab = .settings })
+                    .navigationTitle("Dictate")
             }
-            .tint(murmurAccent)
+            .tabItem { Label("Dictate", systemImage: "mic") }
+            .tag(MurmurTab.dictate)
 
+            NavigationStack {
+                transcriptionList
+                    .navigationTitle("History")
+                    .toolbar {
+                        if recorder.isRecording || capture.isProcessing {
+                            Button("Current dictation", systemImage: "waveform") { selectedTab = .dictate }
+                        }
+                    }
+            }
+            .tabItem { Label("History", systemImage: "clock") }
+            .tag(MurmurTab.history)
+
+            NavigationStack {
+                SettingsView(transcriptionService: transcriptionService, store: store,
+                             snippetStore: capture.snippetStore)
+            }
+            .tabItem { Label("Settings", systemImage: "gearshape") }
+            .tag(MurmurTab.settings)
+        }
+        .tint(murmurAccent)
+        .overlay {
             if capture.isDictationFromKeyboard {
                 keyboardDictationScreen
                     .background(Color(.systemGroupedBackground).ignoresSafeArea())
@@ -394,6 +406,7 @@ struct ContentView: View {
             .padding(.vertical, 16)
         }
         .background(Color(.systemGroupedBackground))
+        .murmurTabBarClearance()
     }
 
     private func sectionHeader(_ title: String) -> some View {
@@ -1097,6 +1110,7 @@ struct SettingsView: View {
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
         .tint(murmurAccent)
+        .murmurTabBarClearance()
         .onAppear {
             loadStateForCurrentProvider()
             refreshStatus()
@@ -1638,6 +1652,7 @@ private struct SnippetsView: View {
         .navigationTitle("Snippets")
         .navigationBarTitleDisplayMode(.inline)
         .tint(murmurAccent)
+        .murmurTabBarClearance()
     }
 }
 
@@ -1695,6 +1710,7 @@ private struct LanguageView: View {
         .navigationTitle("Language")
         .navigationBarTitleDisplayMode(.inline)
         .tint(murmurAccent)
+        .murmurTabBarClearance()
         .onAppear { selected = MurmurPreferences.selectedLanguageCodes }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             selected = MurmurPreferences.selectedLanguageCodes
