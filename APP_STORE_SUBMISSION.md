@@ -1,8 +1,7 @@
 # App Store submission
 
-Status: ready to archive as 3.1.1 (build 11). This environment cannot upload — it
-only issues development-signed install links and has no App Store Connect
-access or distribution profile — so the upload happens in Xcode on your Mac.
+Status: ready to archive as 3.1.1 (build 14). Build 13 was already uploaded as
+3.2, so this submission uses the next unused build number.
 
 ## Identifiers
 
@@ -45,7 +44,7 @@ Things this changes:
 
 ## Submission checklist
 
-- [x] Version 3.1.1, build 11 (marketing version bumped; raise the build again if Apple reports a duplicate)
+- [x] Version 3.1.1, build 14 (marketing version bumped; raise the build again if Apple reports a duplicate)
 - [x] `ITSAppUsesNonExemptEncryption` = false (standard HTTPS only)
 - [x] Privacy manifest (`PrivacyInfo.xcprivacy`) in app and keyboard
 - [x] Microphone usage description
