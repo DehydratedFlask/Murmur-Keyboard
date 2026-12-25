@@ -42,6 +42,14 @@ Finder metadata to SwiftPM's generated test bundle, copy the working tree to a
 temporary local directory before running the command. This is a code-signing
 artifact of the folder provider, not a test failure.
 
+## Simulator checklist
+
+`Tests/SimulatorQA/README.md` records the manual iOS Simulator checks for model
+load, keyboard typing, layout, and keyboard enablement.
+`Tests/SimulatorQA/check-simulator.sh` confirms a booted simulator.
+`Tests/SimulatorQA/check-keyboard-crash.sh` fails when the keyboard extension
+crashes after it is selected.
+
 ## Device-only checks still required before release
 
 - Microphone capture quality in quiet, noisy, and echo-heavy rooms.
