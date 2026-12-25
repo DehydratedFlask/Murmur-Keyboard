@@ -1,6 +1,6 @@
 # App Store submission
 
-Status: ready to archive as 3.1 (build 11). This environment cannot upload — it
+Status: ready to archive as 3.1.1 (build 11). This environment cannot upload — it
 only issues development-signed install links and has no App Store Connect
 access or distribution profile — so the upload happens in Xcode on your Mac.
 
@@ -39,13 +39,13 @@ Things this changes:
 3. In the Organizer: Validate App, then Distribute App → App Store Connect →
    Upload.
 4. App Store Connect → My Apps → Murmur Keyboard - AI Powered → **+ Version or
-   Platform** → iOS 3.1, and select the uploaded build.
-5. Paste `RELEASE_NOTES_V3.1.md` into "What's New".
+   Platform** → iOS 3.1.1, and select the uploaded build.
+5. Paste `RELEASE_NOTES_V3.1.1.md` into "What's New".
 6. Submit for review.
 
 ## Submission checklist
 
-- [x] Version 3.1, build 11 (bumped; raise it again if Apple reports a duplicate)
+- [x] Version 3.1.1, build 11 (marketing version bumped; raise the build again if Apple reports a duplicate)
 - [x] `ITSAppUsesNonExemptEncryption` = false (standard HTTPS only)
 - [x] Privacy manifest (`PrivacyInfo.xcprivacy`) in app and keyboard
 - [x] Microphone usage description

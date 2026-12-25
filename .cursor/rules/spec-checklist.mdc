@@ -1,0 +1,8 @@
+---
+description: Rewrite chat requests as an actionable checklist
+alwaysApply: true
+---
+
+# Spec checklist
+
+When a person describes work in chat, do not paste their words back. Rewrite the request as an actionable checklist a coding agent can execute. Each item is one concrete action, with the outcome and any constraint. No transcript of the conversation.
