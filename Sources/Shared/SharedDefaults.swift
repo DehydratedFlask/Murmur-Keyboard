@@ -148,6 +148,26 @@ enum SharedDefaults {
         set { suite.set(newValue, forKey: "formattingSurface") }
     }
 
+    /// Styles shown in Settings and on the keyboard. Raw values match
+    /// `DictationSurface` in the containing app.
+    static let formattingStyleChoices: [FormattingStyleChoice] = [
+        FormattingStyleChoice(rawValue: "automatic", title: "Automatic", compactTitle: "Auto"),
+        FormattingStyleChoice(rawValue: "general", title: "General", compactTitle: "General"),
+        FormattingStyleChoice(rawValue: "chat", title: "Chat", compactTitle: "Chat"),
+        FormattingStyleChoice(rawValue: "email", title: "Email", compactTitle: "Email"),
+        FormattingStyleChoice(rawValue: "notes", title: "Notes", compactTitle: "Notes"),
+        FormattingStyleChoice(rawValue: "search", title: "Search", compactTitle: "Search"),
+        FormattingStyleChoice(rawValue: "verbatim", title: "Verbatim", compactTitle: "Verb."),
+    ]
+
+    static func formattingStyleTitle(_ rawValue: String) -> String {
+        formattingStyleChoices.first { $0.rawValue == rawValue }?.title ?? "Automatic"
+    }
+
+    static func formattingStyleCompactTitle(_ rawValue: String) -> String {
+        formattingStyleChoices.first { $0.rawValue == rawValue }?.compactTitle ?? "Auto"
+    }
+
     static var autoDetectLanguage: Bool {
         get { suite.object(forKey: "dictationAutoDetectLanguage") == nil || suite.bool(forKey: "dictationAutoDetectLanguage") }
         set { suite.set(newValue, forKey: "dictationAutoDetectLanguage") }
@@ -521,6 +541,12 @@ enum SharedDefaults {
 
         return (surface, before, after)
     }
+}
+
+struct FormattingStyleChoice: Hashable, Sendable {
+    let rawValue: String
+    let title: String
+    let compactTitle: String
 }
 
 struct AbandonedSessionPayload: Sendable {

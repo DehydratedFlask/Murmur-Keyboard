@@ -136,6 +136,7 @@ class KeyboardViewController: UIInputViewController {
         viewModel.invalidateTypingContext()
         lastTraitRefresh = nil
         viewModel.prepareVocabulary()
+        viewModel.refreshSharedState()
         processTextChange()
         checkForPendingText()
     }
@@ -177,6 +178,12 @@ class KeyboardViewController: UIInputViewController {
     override func selectionDidChange(_ textInput: UITextInput?) {
         super.selectionDidChange(textInput)
         viewModel.invalidateSuggestions()
+        scheduleTextChange()
+    }
+
+    /// Refresh suggestions after the keyboard edits the document. Some hosts
+    /// do not send `textDidChange` for the extension's own insert or delete.
+    func keyboardDidEditDocument() {
         scheduleTextChange()
     }
 
@@ -640,6 +647,7 @@ final class KeyboardViewModel: ObservableObject {
         KeyboardPerformance.measure("ProxyInsert") {
             (proxy ?? textDocumentProxy)?.insertText(text)
         }
+        (inputViewController as? KeyboardViewController)?.keyboardDidEditDocument()
     }
 
     private func deleteFromProxy(_ proxy: UITextDocumentProxy? = nil) {
@@ -647,6 +655,7 @@ final class KeyboardViewModel: ObservableObject {
         KeyboardPerformance.measure("ProxyDelete") {
             (proxy ?? textDocumentProxy)?.deleteBackward()
         }
+        (inputViewController as? KeyboardViewController)?.keyboardDidEditDocument()
     }
 
     // MARK: - Text Input
@@ -1449,7 +1458,8 @@ final class KeyboardViewModel: ObservableObject {
     }
 
     func setFormattingStyle(_ style: String) {
-        guard hasFullAccess, dictationPhase == .idle || dictationPhase == .failed else { return }
+        // Style applies to the next dictation. A pending Insert must not block it.
+        guard hasFullAccess else { return }
         SharedDefaults.formattingStyle = style
         refreshSharedState()
     }

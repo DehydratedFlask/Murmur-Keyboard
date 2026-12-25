@@ -468,6 +468,9 @@ final class CaptureCoordinator: ObservableObject {
                 var rawText: String? = FileManager.default.fileExists(atPath: audioURL.path) ? nil : draft.rawText
                 var didFallback = false
                 if rawText == nil {
+                    guard FileManager.default.fileExists(atPath: audioURL.path) else {
+                        throw DictationCaptureError.noAudio
+                    }
                     let attributes = try FileManager.default.attributesOfItem(atPath: audioURL.path)
                     guard ((attributes[.size] as? NSNumber)?.intValue ?? 0) > 44 else {
                         throw DictationCaptureError.noAudio

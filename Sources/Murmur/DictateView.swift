@@ -14,7 +14,7 @@ struct DictateView: View {
             VStack(alignment: .leading, spacing: 24) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(capture.recorder.isRecording ? "Take your time." : "A thought, ready to write.")
-                        .font(.largeTitle.bold())
+                        .font(.title2.bold())
                         .fixedSize(horizontal: false, vertical: true)
                     Text(CloudTranscriptionService.isReady
                          ? "Dictation uses your configured cloud provider, with a local fallback."
