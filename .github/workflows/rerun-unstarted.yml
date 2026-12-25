@@ -17,6 +17,10 @@ on:
 permissions:
   actions: write
 
+concurrency:
+  group: rerun-unstarted
+  cancel-in-progress: false
+
 jobs:
   rerun:
     if: >-
@@ -29,8 +33,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN_ID: ${{ github.event.workflow_run.id }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
+          # Only rerun the build for the newest commit on main: rerunning an
+          # older run would cancel the current one in the shared concurrency
+          # group.
+          tip=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)
+          if [ "$HEAD_SHA" != "$tip" ]; then
+            echo "Head $HEAD_SHA is not main's tip $tip; skipping."
+            exit 0
+          fi
           unstarted=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs" \
             --jq '[.jobs[] | select(.conclusion == "cancelled" and (.steps | length) == 0)] | length')
           echo "Jobs cancelled before starting: $unstarted"
