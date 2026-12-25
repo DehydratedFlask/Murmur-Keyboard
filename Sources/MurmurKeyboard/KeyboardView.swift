@@ -116,12 +116,13 @@ struct KeyboardView: View {
 
     // MARK: - Toolbar Row
 
-    /// Keep history and dictation available even with a long suggestion.
+    /// Keep history, style, and dictation available, and keep a correction
+    /// visible. A suggestion uses the leftover width instead of forcing the
+    /// toolbar to drop it when the full word does not fit beside Automatic.
     private var toolbarRow: some View {
         ViewThatFits(in: .horizontal) {
-            toolbarContents(showSuggestion: true, compactStyle: false)
-            toolbarContents(showSuggestion: true, compactStyle: true)
-            toolbarContents(showSuggestion: false, compactStyle: true)
+            toolbarContents(compactStyle: viewModel.suggestions.isEmpty ? false : true)
+            toolbarContents(compactStyle: true)
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
@@ -129,7 +130,7 @@ struct KeyboardView: View {
         .frame(height: predictionRowHeight + 12)
     }
 
-    private func toolbarContents(showSuggestion: Bool, compactStyle: Bool) -> some View {
+    private func toolbarContents(compactStyle: Bool) -> some View {
         HStack(spacing: 8) {
             dictationOptionsMenu
             Button(action: viewModel.openHistory) {
@@ -145,9 +146,10 @@ struct KeyboardView: View {
 
             formattingStyleControl(compact: compactStyle)
 
-            if showSuggestion, let suggestion = viewModel.suggestions.first {
+            if let suggestion = viewModel.suggestions.first {
                 suggestionChip(suggestion)
                     .transition(.opacity)
+                    .layoutPriority(1)
             }
 
             Spacer(minLength: 8)
@@ -330,8 +332,7 @@ struct KeyboardView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
                 .padding(.horizontal, 12)
-                .frame(height: dictationPillHeight)
-                .fixedSize(horizontal: true, vertical: false)
+                .frame(minWidth: 44, minHeight: dictationPillHeight, maxHeight: dictationPillHeight)
                 .background(
                     Capsule(style: .continuous)
                         .fill(

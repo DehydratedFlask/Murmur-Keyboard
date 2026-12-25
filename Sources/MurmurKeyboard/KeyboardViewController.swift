@@ -181,6 +181,12 @@ class KeyboardViewController: UIInputViewController {
         scheduleTextChange()
     }
 
+    /// Refresh suggestions after the keyboard edits the document. Some hosts
+    /// do not send `textDidChange` for the extension's own insert or delete.
+    func keyboardDidEditDocument() {
+        scheduleTextChange()
+    }
+
     private func scheduleTextChange() {
         // Never touch the text proxy from inside its own change callback. Doing
         // that re-enters the host's text system, and several hosts (Notes among
@@ -641,6 +647,7 @@ final class KeyboardViewModel: ObservableObject {
         KeyboardPerformance.measure("ProxyInsert") {
             (proxy ?? textDocumentProxy)?.insertText(text)
         }
+        (inputViewController as? KeyboardViewController)?.keyboardDidEditDocument()
     }
 
     private func deleteFromProxy(_ proxy: UITextDocumentProxy? = nil) {
@@ -648,6 +655,7 @@ final class KeyboardViewModel: ObservableObject {
         KeyboardPerformance.measure("ProxyDelete") {
             (proxy ?? textDocumentProxy)?.deleteBackward()
         }
+        (inputViewController as? KeyboardViewController)?.keyboardDidEditDocument()
     }
 
     // MARK: - Text Input
