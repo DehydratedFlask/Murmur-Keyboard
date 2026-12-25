@@ -1,0 +1,78 @@
+name: Main build
+
+# Builds the unsigned device IPA from main and publishes it to a rolling
+# prerelease, so there is always a downloadable link for the latest main
+# commit:
+# https://github.com/DehydratedFlask/Murmur-Keyboard/releases/download/main-build/Murmur-main-unsigned.ipa
+#
+# The build is unsigned on purpose, like the release workflow: signing needs an
+# Apple Developer profile carrying Murmur's App Group entitlement, which CI
+# does not have. It runs on the xcode-27 image because the project builds
+# against the iOS 27 SDK.
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: main-build
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    runs-on: xcode-27
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Show the toolchain
+        run: |
+          xcodebuild -version
+          sw_vers
+
+      - name: Build for device without signing
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project Murmur.xcodeproj \
+            -scheme Murmur \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package the IPA
+        run: |
+          set -euo pipefail
+          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -n 1)
+          test -n "$APP"
+          echo "Packaging $APP"
+          rm -rf Payload Murmur-main-unsigned.ipa
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry Murmur-main-unsigned.ipa Payload
+          ls -lh Murmur-main-unsigned.ipa
+
+      - name: Publish the main build
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: main-build
+          name: Murmur main build
+          prerelease: true
+          body: |
+            Unsigned arm64 device build of `main` at ${{ github.sha }}.
+
+            It cannot be installed directly until the app and embedded keyboard
+            are signed with an Apple Developer profile that includes Murmur's
+            App Group entitlement.
+          files: Murmur-main-unsigned.ipa
+          fail_on_unmatched_files: true
+          draft: false
