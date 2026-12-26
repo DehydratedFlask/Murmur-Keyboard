@@ -68,7 +68,7 @@ Implementation is complete in source. No build, simulator launch, automated test
 - [ ] Assign clipboard capture to the Action Button. Run again while recording to finish the current session.
 - [ ] Capture a note and verify it saves a text entry without replacing the clipboard.
 - [ ] Run Finish Dictation while a keyboard-origin recording is active, including while paused.
-- [ ] Test first launch/onboarding, denied microphone permission, and a model that has not finished downloading. Confirm requests are handled after setup or fail clearly.
+- [ ] Test the required onboarding walkthrough: each page blocks Continue until its requirement is met, denied microphone and incomplete model are handled, stale keyboard reports cannot unlock keyboard or Full Access, and Murmur only accepts typing performed by the Murmur keyboard in the test field.
 - [ ] If clipboard transcription finishes while Murmur is backgrounded, foreground it to complete clipboard delivery. History remains the fallback if the process is terminated.
 
 ## Implementation limits to assess

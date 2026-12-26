@@ -60,6 +60,36 @@ class KeyboardViewController: UIInputViewController {
 
     // MARK: - Lifecycle
 
+    /// Reports this keyboard's live setup state for the active onboarding
+    /// attempt. Only an attempt ID written by the app is reported, so an old
+    /// keyboard report can never unlock a new onboarding run.
+    ///
+    /// `attemptID` nil means this is a lifecycle report: it may update Full
+    /// Access but never creates typing proof on its own.
+    private func reportSetupState(typingAttemptID attemptID: String? = nil) {
+        guard let activeAttemptID = SharedDefaults.activeOnboardingAttemptID() else { return }
+        guard attemptID == nil || attemptID == activeAttemptID else { return }
+        let access = hasFullAccess
+        let existingReport = SharedDefaults.keyboardSetupReport()
+        let sameAttempt = existingReport?.attemptID == activeAttemptID
+        let previouslyTyped = sameAttempt && existingReport?.typed == true
+        let previouslyTypedWithFullAccess = sameAttempt
+            && existingReport?.typedWithFullAccess == true
+        // Switching Full Access off invalidates proof taken while it was on.
+        let typed = previouslyTyped || attemptID != nil
+        let typedWithFullAccess = attemptID != nil
+            ? access
+            : (previouslyTypedWithFullAccess && access)
+        SharedDefaults.setKeyboardSetupReport(
+            attemptID: activeAttemptID,
+            isActive: true,
+            hasFullAccess: access,
+            typed: typed,
+            typedWithFullAccess: typedWithFullAccess
+        )
+        DarwinNotificationCenter.post(.keyboardSetupChanged)
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
 
@@ -76,6 +106,7 @@ class KeyboardViewController: UIInputViewController {
 
         SharedDefaults.setKeyboardActive(true)
         SharedDefaults.setFullAccessGranted(hasFullAccess)
+        reportSetupState()
 
         let keyboardView = KeyboardView(viewModel: viewModel)
         let hosting = UIHostingController(rootView: keyboardView)
@@ -118,6 +149,7 @@ class KeyboardViewController: UIInputViewController {
         viewModel.textDocumentProxy = textDocumentProxy
         viewModel.hasFullAccess = hasFullAccess
         SharedDefaults.setFullAccessGranted(hasFullAccess)
+        reportSetupState()
         viewModel.showGlobeKey = needsInputModeSwitchKey
         viewModel.invalidateTypingContext()
         lastTraitRefresh = nil
@@ -132,6 +164,7 @@ class KeyboardViewController: UIInputViewController {
         acceptsInput = true
         viewModel.textDocumentProxy = textDocumentProxy
         viewModel.hasFullAccess = hasFullAccess
+        reportSetupState()
         viewModel.showGlobeKey = needsInputModeSwitchKey
         startDarwinObservers()
         processTextChange()
@@ -171,7 +204,14 @@ class KeyboardViewController: UIInputViewController {
 
     /// Refresh suggestions after the keyboard edits the document. Some hosts
     /// do not send `textDidChange` for the extension's own insert or delete.
-    func keyboardDidEditDocument() {
+    /// Records onboarding proof only when a letter or number was inserted;
+    /// delete, space, and return never satisfy the keyboard step.
+    func keyboardDidEditDocument(insertedText: String? = nil) {
+        if let attemptID = SharedDefaults.activeOnboardingAttemptID(),
+           let insertedText,
+           insertedText.contains(where: { $0.isLetter || $0.isNumber }) {
+            reportSetupState(typingAttemptID: attemptID)
+        }
         scheduleTextChange()
     }
 
@@ -616,7 +656,8 @@ final class KeyboardViewModel: ObservableObject {
         KeyboardPerformance.measure("ProxyInsert") {
             (proxy ?? textDocumentProxy)?.insertText(text)
         }
-        (inputViewController as? KeyboardViewController)?.keyboardDidEditDocument()
+        (inputViewController as? KeyboardViewController)?
+            .keyboardDidEditDocument(insertedText: text)
     }
 
     private func deleteFromProxy(_ proxy: UITextDocumentProxy? = nil) {
@@ -624,7 +665,8 @@ final class KeyboardViewModel: ObservableObject {
         KeyboardPerformance.measure("ProxyDelete") {
             (proxy ?? textDocumentProxy)?.deleteBackward()
         }
-        (inputViewController as? KeyboardViewController)?.keyboardDidEditDocument()
+        (inputViewController as? KeyboardViewController)?
+            .keyboardDidEditDocument(insertedText: nil)
     }
 
     // MARK: - Text Input

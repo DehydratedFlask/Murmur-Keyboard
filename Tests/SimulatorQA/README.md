@@ -28,7 +28,7 @@ Tests/SimulatorQA/check-keyboard-crash.sh
 ## 1. On-device model load
 
 1. Delete the app, reinstall, and launch it for a cold start.
-2. Finish or skip onboarding far enough for model preparation to start.
+2. Complete the required onboarding pages through model preparation.
 3. Record the status text until it reads ready. Note download percent, load
    state, errors, and any blank or stuck screen.
 4. Terminate and relaunch. Record how long until **Ready for on-device
@@ -36,6 +36,17 @@ Tests/SimulatorQA/check-keyboard-crash.sh
 5. In Settings, expand **Model details**, tap **Reload Model** and confirm the model returns to ready.
 
 Pass: cold start and relaunch both reach ready, with no blank or stuck screen.
+
+## 1b. Required onboarding walkthrough
+
+1. Delete the app and launch it fresh. Confirm onboarding opens at **Set Up Murmur** with Do Not Disturb or another system prompt absent.
+2. Press **Continue** on Welcome. Confirm the **Allow the microphone** page blocks Continue until access is granted (test the denied path and the Settings return path).
+3. Continue to **Prepare the speech model**. Confirm Continue stays disabled while unloaded or loading and unlocks only when the model is ready.
+4. Continue to **Add and test the keyboard**. Open iOS Settings, add Murmur, return, tap the test field, switch keyboards with the globe key, and type one letter with Murmur. Confirm **Waiting for the Murmur keyboard** changes to **Murmur keyboard detected**. Typing with the system keyboard or a hardware keyboard must not unlock the page.
+5. Continue to **Allow Full Access**. Confirm Continue is disabled until you turn on Allow Full Access in Settings, return, and type one more letter in the test field. Turning Full Access back off before continuing must lock the page again.
+6. Continue to **You're ready**, verify all four checkmarks, and tap **Continue to Murmur**. Re-launching after onboarding must open the main app, not onboarding.
+
+Pass: every page blocks Continue until its requirement is met, stale keyboard reports from an earlier launch cannot unlock a page, and completing onboarding requires all four requirements.
 
 ## 2. Keyboard typing
 
