@@ -22,9 +22,17 @@ struct KeyboardView: View {
 
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
+    // Inherit the keyboard window's live appearance. A text field can report
+    // a different keyboardAppearance, especially during an app switch.
+    @Environment(\.colorScheme) private var colorScheme
+    private var isDarkMode: Bool { colorScheme == .dark }
+
     /// Murmur's accent, matching the container app so the keyboard reads as
     /// the same product rather than a generic extension.
     private let murmurAccent = Color(red: 0.39, green: 0.28, blue: 0.95)
+    private var waveformColor: Color {
+        isDarkMode ? Color(red: 0.72, green: 0.66, blue: 1) : murmurAccent
+    }
 
     // MARK: - Native iOS Keyboard Layout Constants
 
@@ -306,7 +314,7 @@ struct KeyboardView: View {
             .background(
                 Capsule(style: .continuous)
                     .fill(
-                        viewModel.isDarkMode
+                        isDarkMode
                             ? Color.white.opacity(0.10)
                             : Color.black.opacity(0.06)
                     )
@@ -336,7 +344,7 @@ struct KeyboardView: View {
                 .background(
                     Capsule(style: .continuous)
                         .fill(
-                            viewModel.isDarkMode
+                            isDarkMode
                                 ? Color.white.opacity(0.10)
                                 : Color.black.opacity(0.06)
                         )
@@ -349,12 +357,9 @@ struct KeyboardView: View {
     }
 
     private var toolbarForeground: Color {
-        viewModel.isDarkMode ? .white : .black
+        isDarkMode ? .white : .black
     }
 
-    /// The white pill from Amical's toolbar, labelled Start and carrying
-    /// Murmur's waveform mark. It becomes an accent "Insert" pill when a result
-    /// is waiting.
     private var dictationPill: some View {
         Button { [session = viewModel.pendingSessionID] in
             viewModel.handleMurmurButtonTap(displayedSession: session)
@@ -365,7 +370,7 @@ struct KeyboardView: View {
                     .foregroundStyle(dictationButtonGlyph)
                 Image(systemName: viewModel.hasPendingDictation ? "checkmark" : "waveform")
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(viewModel.hasPendingDictation ? Color.white : murmurAccent)
+                    .foregroundStyle(viewModel.hasPendingDictation ? Color.white : waveformColor)
             }
             .padding(.horizontal, 16)
             .frame(height: dictationPillHeight)
@@ -389,19 +394,19 @@ struct KeyboardView: View {
     private var dictationPillFill: Color {
         if viewModel.hasPendingDictation { return murmurAccent }
         if !viewModel.hasFullAccess {
-            return viewModel.isDarkMode
+            return isDarkMode
                 ? Color.white.opacity(0.14)
                 : Color.white.opacity(0.60)
         }
-        return .white
+        return isDarkMode ? letterKeyBackground : .white
     }
 
     private var dictationButtonGlyph: Color {
         if viewModel.hasPendingDictation { return .white }
         if !viewModel.hasFullAccess {
-            return viewModel.isDarkMode ? .white.opacity(0.50) : .black.opacity(0.35)
+            return isDarkMode ? .white.opacity(0.50) : .black.opacity(0.35)
         }
-        return .black
+        return toolbarForeground
     }
 
     private var toolbarStatusTitle: String {
@@ -438,7 +443,7 @@ struct KeyboardView: View {
         if viewModel.hasPendingDictation {
             return "Puts the finished text into this field."
         }
-        return "Briefly opens Murmur so iOS can start the microphone. Come back here when you have finished speaking."
+        return "Opens Murmur to start the microphone. Swipe back to this app and finish from the keyboard."
     }
 
     // MARK: - Dictation Panel
@@ -657,7 +662,7 @@ struct KeyboardView: View {
     }
 
     private var panelForeground: Color {
-        viewModel.isDarkMode
+        isDarkMode
             ? Color.white.opacity(0.92)
             : Color(red: 0.22, green: 0.22, blue: 0.24)
     }
@@ -764,7 +769,7 @@ struct KeyboardView: View {
                 showsPopup: true,
                 alternatives: alternatives,
                 insertText: displayLetter,
-                isDarkMode: viewModel.isDarkMode,
+                isDarkMode: isDarkMode,
                 accessibilityLabel: displayLetter,
                 accessibilityHint: alternatives.isEmpty
                     ? nil
@@ -795,7 +800,7 @@ struct KeyboardView: View {
                 showsPopup: true,
                 alternatives: availableAlternatives,
                 insertText: character,
-                isDarkMode: viewModel.isDarkMode,
+                isDarkMode: isDarkMode,
                 accessibilityLabel: character,
                 accessibilityHint: availableAlternatives.isEmpty
                     ? nil
@@ -818,7 +823,7 @@ struct KeyboardView: View {
                 glyphColor: keyTextUIColor,
                 capColor: actionCapUIColor,
                 pressedCapColor: actionPressedCapUIColor,
-                isDarkMode: viewModel.isDarkMode,
+                isDarkMode: isDarkMode,
                 accessibilityLabel: shiftAccessibilityLabel
             ),
             onTouchDown: { viewModel.triggerMediumHaptic() },
@@ -845,7 +850,7 @@ struct KeyboardView: View {
                 glyphColor: keyTextUIColor,
                 capColor: actionCapUIColor,
                 pressedCapColor: actionPressedCapUIColor,
-                isDarkMode: viewModel.isDarkMode,
+                isDarkMode: isDarkMode,
                 accessibilityLabel: "Delete",
                 accessibilityHint: "Touch and hold to delete faster."
             ),
@@ -864,7 +869,7 @@ struct KeyboardView: View {
                 glyphColor: keyTextUIColor,
                 capColor: actionCapUIColor,
                 pressedCapColor: actionPressedCapUIColor,
-                isDarkMode: viewModel.isDarkMode,
+                isDarkMode: isDarkMode,
                 accessibilityLabel: viewModel.showNumbers || viewModel.showSymbols
                     ? "Letters"
                     : "Numbers"
@@ -884,7 +889,7 @@ struct KeyboardView: View {
                 glyphColor: keyTextUIColor,
                 capColor: actionCapUIColor,
                 pressedCapColor: actionPressedCapUIColor,
-                isDarkMode: viewModel.isDarkMode,
+                isDarkMode: isDarkMode,
                 accessibilityLabel: viewModel.showSymbols ? "Numbers" : "Symbols"
             ),
             onTouchDown: { viewModel.triggerLightHaptic() },
@@ -915,7 +920,7 @@ struct KeyboardView: View {
                     ? prominentPressedCapUIColor
                     : actionPressedCapUIColor,
                 isEnabled: viewModel.returnKeyEnabled,
-                isDarkMode: viewModel.isDarkMode,
+                isDarkMode: isDarkMode,
                 accessibilityLabel: returnKeyTitle
             ),
             onTouchDown: { viewModel.triggerMediumHaptic() },
@@ -1023,7 +1028,7 @@ struct KeyboardView: View {
             .fill(
                 isProminent
                     ? murmurAccent
-                    : (isAction ? darkKeyBackground : lightKeyBackground)
+                    : (isAction ? actionKeyBackground : letterKeyBackground)
             )
     }
 
@@ -1038,7 +1043,7 @@ struct KeyboardView: View {
             Rectangle()
                 .fill(.ultraThinMaterial)
                 .overlay(
-                    viewModel.isDarkMode
+                    isDarkMode
                         ? Color.black.opacity(0.42)
                         : Color.white.opacity(0.20)
                 )
@@ -1047,54 +1052,45 @@ struct KeyboardView: View {
 
     // MARK: - Palette
 
-    private var keyboardBackground: Color {
-        viewModel.isDarkMode
-            ? Color(red: 0.11, green: 0.11, blue: 0.12)
-            : Color(red: 0.82, green: 0.83, blue: 0.85)
-    }
-
-    /// Letter caps: a light film of glass, so the tray tone shows through.
-    private var lightKeyBackground: Color {
-        viewModel.isDarkMode
-            ? Color.white.opacity(0.11)
+    /// Use solid charcoal in dark mode so bright content behind the tray
+    /// cannot wash out the key labels.
+    private var letterKeyBackground: Color {
+        isDarkMode
+            ? Color(white: 0.30)
             : Color.white.opacity(0.62)
     }
 
     /// Modifier keys: the faintest possible tint difference, no outline.
-    private var darkKeyBackground: Color {
-        viewModel.isDarkMode
-            ? Color.white.opacity(0.055)
+    private var actionKeyBackground: Color {
+        isDarkMode
+            ? Color(white: 0.22)
             : Color.black.opacity(0.05)
-    }
-
-    private var keyTextColor: Color {
-        viewModel.isDarkMode ? .white : .black
     }
 
     // The UIKit keys take their colours directly, so the same palette is
     // published once in Color and once in UIColor.
 
     private var keyTextUIColor: UIColor {
-        viewModel.isDarkMode ? .white : .black
+        isDarkMode ? .white : .black
     }
 
     private var letterCapUIColor: UIColor {
-        UIColor(lightKeyBackground)
+        UIColor(letterKeyBackground)
     }
 
     private var letterPressedCapUIColor: UIColor {
-        viewModel.isDarkMode
-            ? UIColor.white.withAlphaComponent(0.26)
+        isDarkMode
+            ? UIColor(white: 0.46, alpha: 1)
             : UIColor.black.withAlphaComponent(0.12)
     }
 
     private var actionCapUIColor: UIColor {
-        UIColor(darkKeyBackground)
+        UIColor(actionKeyBackground)
     }
 
     private var actionPressedCapUIColor: UIColor {
-        viewModel.isDarkMode
-            ? UIColor.white.withAlphaComponent(0.18)
+        isDarkMode
+            ? UIColor(white: 0.39, alpha: 1)
             : UIColor.black.withAlphaComponent(0.14)
     }
 

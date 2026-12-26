@@ -1,6 +1,6 @@
 <div align="center">
 
-# Murmur 3.1.1
+# Murmur 3.1.2
 
 **The voice keyboard that speaks *your* language.**
 On-device Whisper transcription, polished into the text you meant to write — never a verbatim dump of pauses and stutters.
@@ -69,11 +69,13 @@ handoff:
 
 1. Install Murmur and open it once so the Whisper model downloads.
 2. In iOS Settings, enable the keyboard + Full Access (for app↔extension exchange).
-3. Tap Murmur's microphone in any text field.
-4. Speak in Murmur, then swipe back to your app — swipe right from the left
-   edge, or tap the back link in the top-left corner. Murmur keeps listening in
-   the background.
-5. Tap the checkmark on Murmur's keyboard. With review off, the result is inserted automatically when the keyboard can confirm the original field and cursor. Otherwise tap **Insert** within 15 minutes. Review mode always waits for confirmation.
+3. Tap **Start** on the Murmur keyboard.
+4. Once the swipe guide appears, swipe right along the bottom bar to return
+   to your app. Murmur keeps listening in the background.
+5. Tap the keyboard checkmark to finish. Murmur inserts the result automatically
+   at the original cursor, even if iOS reloaded the keyboard and the field still
+   matches. If the location changed or cannot be verified, tap **Insert** within
+   15 minutes. Review mode always waits for confirmation.
 
 ### Reuse a recent transcription
 

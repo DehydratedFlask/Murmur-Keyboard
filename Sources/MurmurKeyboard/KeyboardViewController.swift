@@ -71,7 +71,7 @@ class KeyboardViewController: UIInputViewController {
         viewModel.prepareHaptics()
         viewModel.prepareVocabulary()
         viewModel.autoCapitalize()
-        viewModel.refreshTextTraits(interfaceStyle: traitCollection.userInterfaceStyle)
+        viewModel.refreshTextTraits()
         viewModel.refreshSharedState()
 
         SharedDefaults.setKeyboardActive(true)
@@ -111,24 +111,10 @@ class KeyboardViewController: UIInputViewController {
         desiredHeight.priority = .init(999)
         desiredHeight.isActive = true
         heightConstraint = desiredHeight
-
-        // A field can report `.default` keyboard appearance even inside a dark
-        // app — Spotlight's search field does — so for those the keyboard's own
-        // trait collection decides light or dark. Keep it live while the system
-        // appearance changes.
-        if #available(iOS 17.0, *) {
-            registerForTraitChanges([UITraitUserInterfaceStyle.self]) {
-                (controller: KeyboardViewController, _: UITraitCollection) in
-                controller.viewModel.refreshTextTraits(
-                    interfaceStyle: controller.traitCollection.userInterfaceStyle
-                )
-            }
-        }
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        acceptsInput = true
         viewModel.textDocumentProxy = textDocumentProxy
         viewModel.hasFullAccess = hasFullAccess
         SharedDefaults.setFullAccessGranted(hasFullAccess)
@@ -136,17 +122,19 @@ class KeyboardViewController: UIInputViewController {
         viewModel.invalidateTypingContext()
         lastTraitRefresh = nil
         viewModel.prepareVocabulary()
+        viewModel.restoreActiveDictationSession()
         viewModel.refreshSharedState()
-        processTextChange()
-        checkForPendingText()
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        // A proxy in viewWillAppear can still describe the outgoing field.
+        acceptsInput = true
         viewModel.textDocumentProxy = textDocumentProxy
         viewModel.hasFullAccess = hasFullAccess
         viewModel.showGlobeKey = needsInputModeSwitchKey
         startDarwinObservers()
+        processTextChange()
         checkForPendingText()
         startPendingTextTimer()
     }
@@ -229,7 +217,7 @@ class KeyboardViewController: UIInputViewController {
             return
         }
         lastTraitRefresh = now
-        viewModel.refreshTextTraits(interfaceStyle: traitCollection.userInterfaceStyle, context: context)
+        viewModel.refreshTextTraits(context: context)
     }
 
     // MARK: - Pending Text Handling
@@ -355,7 +343,6 @@ final class KeyboardViewModel: ObservableObject {
     @Published var autocapitalizationType: UITextAutocapitalizationType = .sentences
     @Published var enablesReturnKeyAutomatically = false
     @Published var returnKeyEnabled = true
-    @Published var isDarkMode = false
     /// Briefly true right after a finished dictation is inserted, so the
     /// toolbar can confirm that the text landed.
     @Published var showsInsertionConfirmation = false
@@ -464,19 +451,18 @@ final class KeyboardViewModel: ObservableObject {
 
     func restoreActiveDictationSession() {
         let session = hasFullAccess ? SharedDefaults.currentDictationSessionID() : nil
-        if activeSessionID != session { activeSessionID = session }
+        guard activeSessionID != session else { return }
+        activeSessionID = session
+        if let session { destination = SharedDefaults.dictationDestination(for: session) }
     }
 
-    func refreshTextTraits(
-        interfaceStyle: UIUserInterfaceStyle = .unspecified,
-        context: String? = nil
-    ) {
+    func refreshTextTraits(context: String? = nil) {
         KeyboardPerformance.measure("ProxyTraits") {
-            applyTextTraits(interfaceStyle: interfaceStyle, context: context)
+            applyTextTraits(context: context)
         }
     }
 
-    private func applyTextTraits(interfaceStyle: UIUserInterfaceStyle, context: String?) {
+    private func applyTextTraits(context: String?) {
         let newKeyboardType = textDocumentProxy?.keyboardType ?? .default
         let newAllowsAutocorrection = textDocumentProxy?.autocorrectionType != .no
         if newKeyboardType != keyboardType || newAllowsAutocorrection != allowsAutocorrection {
@@ -488,22 +474,6 @@ final class KeyboardViewModel: ObservableObject {
             textDocumentProxy?.autocapitalizationType ?? .sentences
         let newEnablesReturnKeyAutomatically =
             textDocumentProxy?.enablesReturnKeyAutomatically ?? false
-
-        // A field can report `.default` keyboard appearance even inside a dark
-        // app — Spotlight's search field does — and then the keyboard's own
-        // trait collection is the only honest answer. Without this the caps
-        // stayed white on the dark glass tray.
-        let newDarkMode: Bool
-        switch textDocumentProxy?.keyboardAppearance ?? .default {
-        case .dark:
-            newDarkMode = true
-        case .light:
-            newDarkMode = false
-        default:
-            newDarkMode = interfaceStyle == .unspecified
-                ? isDarkMode
-                : interfaceStyle == .dark
-        }
 
         let documentContext = context ?? (proxyContextBefore() ?? "")
         let newReturnKeyEnabled =
@@ -517,7 +487,6 @@ final class KeyboardViewModel: ObservableObject {
         if autocapitalizationType != newAutocapitalizationType {
             autocapitalizationType = newAutocapitalizationType
         }
-        if isDarkMode != newDarkMode { isDarkMode = newDarkMode }
         if enablesReturnKeyAutomatically != newEnablesReturnKeyAutomatically {
             enablesReturnKeyAutomatically = newEnablesReturnKeyAutomatically
         }
@@ -928,6 +897,21 @@ final class KeyboardViewModel: ObservableObject {
         }
     }
 
+    private func dictationLocation(_ snapshot: KeyboardSuggestionContext?) -> KeyboardSuggestionContext? {
+        guard let snapshot, let proxy = textDocumentProxy else { return nil }
+        // Do not mistake a host withholding all context for an empty field.
+        if snapshot.before?.isEmpty != false && snapshot.after?.isEmpty != false && proxy.hasText {
+            return nil
+        }
+        return snapshot
+    }
+
+    private func invalidateDestination() {
+        guard let destination else { return }
+        SharedDefaults.invalidateDestination(for: destination.sessionID)
+        self.destination = nil
+    }
+
     func invalidateSuggestions() {
         suggestionGeneration &+= 1
         suggestionTask?.cancel()
@@ -939,7 +923,11 @@ final class KeyboardViewModel: ObservableObject {
     /// Reuse the controller's deferred snapshot to detect cursor / host edits
     /// while a key is held, without adding a proxy context read per key-down.
     func observeTypingContext(_ snapshot: KeyboardSuggestionContext) {
-        destination?.observe(snapshot)
+        if destination != nil {
+            let location = dictationLocation(snapshot)
+            destination?.observe(location)
+            if destination?.isValid == false { invalidateDestination() }
+        }
         if showsHistory, historyLocation != snapshot { closeHistory() }
         if lastSpace?.context != snapshot { lastSpace = nil }
         if lastCorrection?.context != snapshot { lastCorrection = nil }
@@ -1164,7 +1152,7 @@ final class KeyboardViewModel: ObservableObject {
         }
         guard !showsDictationPanel, let context = contextSnapshot() else { return }
         invalidateTypingContext()
-        destination = nil
+        invalidateDestination()
         historyLocation = context
         showsHistory = true
         reloadHistory()
@@ -1294,19 +1282,19 @@ final class KeyboardViewModel: ObservableObject {
     func insertPendingDictationIfAvailable(confirmed: Bool = false) -> Bool {
         guard hasFullAccess, let activeSessionID, !showsHistory else { return false }
         if !confirmed {
-            guard destination?.allowsAutomaticInsertion(
-                session: activeSessionID, current: contextSnapshot(), review: SharedDefaults.reviewBeforeInsertion
-            ) == true else {
-                destination = nil
+            guard destination != nil else { return false }
+            let current = dictationLocation(contextSnapshot())
+            guard SharedDefaults.dictationDestination(for: activeSessionID) != nil,
+                  destination?.allowsAutomaticInsertion(
+                      session: activeSessionID, current: current, review: SharedDefaults.reviewBeforeInsertion
+                  ) == true else {
+                invalidateDestination()
                 return false
             }
         }
         guard let payload = SharedDefaults.peekPendingTextPayload(),
               payload.sessionID == activeSessionID else { return false }
-        guard let proxy = textDocumentProxy else {
-            destination = nil
-            return false
-        }
+        guard let proxy = textDocumentProxy else { return false }
         let text = textForInsertion(payload.text)
         guard SharedDefaults.finishPending(payload) else {
             refreshSharedState()
@@ -1519,11 +1507,9 @@ final class KeyboardViewModel: ObservableObject {
 
         let sessionID = UUID().uuidString
         activeSessionID = sessionID
-        // Both context strings can be nil in an empty field. A nonempty
-        // field withholding both strings cannot identify the original caret.
-        let hidden = origin?.before == nil && origin?.after == nil && textDocumentProxy?.hasText != false
-        destination = DictationDestination(sessionID: sessionID, origin: hidden ? nil : origin)
-        SharedDefaults.beginDictationSession(sessionID: sessionID)
+        let target = DictationDestination(sessionID: sessionID, origin: dictationLocation(origin))
+        destination = target
+        SharedDefaults.beginDictationSession(destination: target)
         SharedDefaults.setDictationRequested(true)
 
         // Always bring the app forward for a dictation. Starting audio from the

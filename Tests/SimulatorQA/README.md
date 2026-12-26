@@ -33,7 +33,7 @@ Tests/SimulatorQA/check-keyboard-crash.sh
    state, errors, and any blank or stuck screen.
 4. Terminate and relaunch. Record how long until **Ready for on-device
    recognition**.
-5. In Settings, tap **Reload Model** and confirm the model returns to ready.
+5. In Settings, expand **Model details**, tap **Reload Model** and confirm the model returns to ready.
 
 Pass: cold start and relaunch both reach ready, with no blank or stuck screen.
 
@@ -42,8 +42,12 @@ Pass: cold start and relaunch both reach ready, with no blank or stuck screen.
 With Murmur selected in a text field, type letters, delete, space, return, and
 shift. Switch letter, number, and symbol modes.
 
-Pass: each key inserts or deletes the expected character, and mode keys change
-the visible layout.
+With the keyboard visible, switch iOS between Light and Dark. Repeat after
+switching apps and returning from dictation. Check letter keys, numbers,
+modifiers, pressed keys, long-press accents, and the space bar.
+
+Pass: keys type correctly and change layouts. A dark tray has charcoal keycaps
+and light labels. A light tray has light keycaps and dark labels.
 
 ## 3. Fast typing
 
@@ -57,6 +61,9 @@ characters and no freeze.
 Exercise onboarding, microphone permission, Dictate / History / Settings,
 vocabulary, snippets, language, recording controls, history, theme, keyboard
 setup, and keyboard switching.
+
+Check that Settings starts with Models (Whisper Tiny on first launch), then
+Formatting, with Recording last. Choose another model and relaunch.
 
 Pass: each control opens and keeps the choice the user made. Recording needs a
 microphone; the simulator may not provide one.

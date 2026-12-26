@@ -1,7 +1,6 @@
 # App Store submission
 
-Status: ready to archive as 3.1.1 (build 14). Build 13 was already uploaded as
-3.2, so this submission uses the next unused build number.
+Murmur 3.1.2 uses build 15 for the app, keyboard and widget.
 
 ## Identifiers
 
@@ -38,13 +37,13 @@ Things this changes:
 3. In the Organizer: Validate App, then Distribute App → App Store Connect →
    Upload.
 4. App Store Connect → My Apps → Murmur Keyboard - AI Powered → **+ Version or
-   Platform** → iOS 3.1.1, and select the uploaded build.
-5. Paste `RELEASE_NOTES_V3.1.1.md` into "What's New".
+   Platform** → iOS 3.1.2, and select the uploaded build.
+5. Paste `RELEASE_NOTES_V3.1.2.md` into "What's New".
 6. Submit for review.
 
 ## Submission checklist
 
-- [x] Version 3.1.1, build 14 (marketing version bumped; raise the build again if Apple reports a duplicate)
+- [x] Version 3.1.2, build 15
 - [x] `ITSAppUsesNonExemptEncryption` = false (standard HTTPS only)
 - [x] Privacy manifest (`PrivacyInfo.xcprivacy`) in app and keyboard
 - [x] Microphone usage description

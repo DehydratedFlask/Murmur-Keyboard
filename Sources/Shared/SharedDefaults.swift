@@ -303,7 +303,23 @@ enum SharedDefaults {
 
     // MARK: - Dictation Session
 
-    static func beginDictationSession(sessionID: String) {
+    private static let destinationKey = "dictationDestination"
+
+    static func dictationDestination(for sessionID: String) -> DictationDestination? {
+        guard let data = suite.data(forKey: destinationKey),
+              let destination = try? JSONDecoder().decode(DictationDestination.self, from: data),
+              destination.sessionID == sessionID, destination.isValid else { return nil }
+        return destination
+    }
+
+    static func invalidateDestination(for sessionID: String) {
+        guard suite.string(forKey: dictationSessionIDKey) == sessionID else { return }
+        suite.removeObject(forKey: destinationKey)
+    }
+
+    static func beginDictationSession(destination: DictationDestination) {
+        let sessionID = destination.sessionID
+        suite.set(try? JSONEncoder().encode(destination), forKey: destinationKey)
         clearLivePreview()
         suite.removeObject(forKey: "dictationPauseRequest")
         suite.set(sessionID, forKey: dictationSessionIDKey)
@@ -349,6 +365,7 @@ enum SharedDefaults {
     }
 
     static func clearDictationSession() {
+        suite.removeObject(forKey: destinationKey)
         clearLivePreview()
         suite.removeObject(forKey: "dictationPauseRequest")
         suite.removeObject(forKey: dictationSessionIDKey)
@@ -360,6 +377,7 @@ enum SharedDefaults {
     }
 
     static func abandonDictationSession(reason: String? = nil) {
+        suite.removeObject(forKey: destinationKey)
         suite.set(true, forKey: dictationAbandonedKey)
         if let reason, !reason.isEmpty {
             suite.set(reason, forKey: dictationFailureReasonKey)

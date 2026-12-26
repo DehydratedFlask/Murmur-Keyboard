@@ -242,33 +242,94 @@ struct ContentView: View {
 
     private var keyboardDictationScreen: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    Label("Dictation for your keyboard", systemImage: "keyboard")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                    Text(recorder.isRecording ? "Keep speaking, in any app." : "Preparing your dictation.")
-                        .font(.largeTitle.bold())
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text("Use the app switcher or the iOS return link, if shown, to go back to your app. Murmur keeps recording. Finish from the keyboard when you are ready.")
-                        .foregroundStyle(.secondary)
-                    if recorder.isRecording {
-                        CaptureControlsView(capture: capture)
-                    } else {
-                        ModelStatusView(service: transcriptionService)
-                        ProgressView(capture.isProcessing ? "Finishing your text…" : "Starting microphone…")
+            GeometryReader { geometry in
+                ScrollView {
+                    VStack(spacing: 18) {
+                        if recorder.isRecording {
+                            Text("Swipe back to your app")
+                                .font(.system(.largeTitle, design: .serif, weight: .bold))
+                                .multilineTextAlignment(.center)
+                                .accessibilityAddTraits(.isHeader)
+
+                            if geometry.size.height >= 480 {
+                                swipeBackIllustration(height: min(240, geometry.size.height * 0.29))
+                            }
+
+                            Label("Swipe right along the bottom bar", systemImage: "arrow.right")
+                                .font(.headline)
+                                .multilineTextAlignment(.center)
+                                .labelStyle(.titleAndIcon)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 14)
+                                .padding(.horizontal, 12)
+                                .background(murmurSurface(colorScheme), in: RoundedRectangle(cornerRadius: 16))
+
+                            Text(recorder.isPaused
+                                 ? "Recording is paused. Tap play on the keyboard to resume."
+                                 : "Murmur keeps recording in the background. Tap the checkmark on the keyboard to finish.")
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                            CaptureControlsView(capture: capture)
+                        } else {
+                            ProgressView(capture.isProcessing ? "Finishing your text…" : "Starting microphone…")
+                            if !capture.isProcessing { ModelStatusView(service: transcriptionService) }
+                        }
                     }
+                    .frame(maxWidth: 520)
+                    .padding(20)
+                    .frame(maxWidth: .infinity, minHeight: geometry.size.height)
                 }
-                .padding(20)
             }
             .background(Color(.systemGroupedBackground))
             .navigationTitle("Keyboard dictation")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel handoff") { capture.cancelKeyboardDictationFromScreen() }
+                    Button("Cancel") { capture.cancelKeyboardDictationFromScreen() }
+                        .accessibilityLabel("Cancel dictation")
+                        .accessibilityHint("Stops dictation and inserts nothing.")
                 }
             }
         }
+    }
+
+    private func swipeBackIllustration(height: CGFloat) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .fill(murmurSurface(colorScheme))
+
+            GeometryReader { geo in
+                let width = geo.size.width
+                let height = geo.size.height
+
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .stroke(.primary, lineWidth: 6)
+                    .frame(width: width * 0.78, height: height * 1.1)
+                    .position(x: width / 2, y: height * 0.68)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+
+            Capsule()
+                .fill(.primary)
+                .frame(width: 150, height: 4)
+                .offset(y: height * 0.22)
+
+            Circle()
+                .fill(
+                    RadialGradient(
+                        colors: [murmurAccentSecondary.opacity(0.78), .clear],
+                        center: .center,
+                        startRadius: 2,
+                        endRadius: 46
+                    )
+                )
+                .frame(width: 92, height: 92)
+                .offset(x: min(74, height * 0.33), y: height * 0.23)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: height)
+        .clipped()
+        .accessibilityHidden(true)
     }
 
     // MARK: - Search
@@ -630,7 +691,6 @@ struct SettingsView: View {
     @AppStorage("cloudDictationEnabled") private var cloudDictationEnabled = false
     @AppStorage("cloudProvider") private var cloudProviderRaw: String = CloudProvider.groq.rawValue
     @AppStorage("dictationAutoDetectLanguage", store: SharedDefaults.suite) private var autoDetectLanguage = true
-    @AppStorage("dictationSessionDuration") private var sessionDurationRaw = DictationSessionDuration.fiveMinutes.rawValue
     @AppStorage("historyRetentionDays") private var historyRetentionRaw = 0
     @AppStorage("aiCleanupEnabled") private var aiCleanupEnabled = true
     @AppStorage("formattingSurface", store: SharedDefaults.suite) private var formattingSurfaceRaw = DictationSurface.automatic.rawValue
@@ -640,7 +700,6 @@ struct SettingsView: View {
     @State private var keyHapticsEnabled = SharedDefaults.isKeyHapticsEnabled()
     @ObservedObject var snippetStore: SnippetStore
     @State private var selectedLanguageCodes: [String] = MurmurPreferences.selectedLanguageCodes
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
 
     // Cloud dictation UI state
@@ -660,9 +719,9 @@ struct SettingsView: View {
     private var footerTextForEngine: String {
         switch transcriptionService.selectedEngine {
         case .whisper:
-            return "Tiny is fastest with slightly lower accuracy. Base is more accurate but uses more memory. This model is also used as fallback when cloud dictation is unavailable."
+            return "Tiny is fastest. Base improves accuracy and uses more memory. Murmur uses this model if cloud dictation fails."
         case .parakeet:
-            return "A larger on-device model. Download progress and cached storage appear below. Parakeet does not use vocabulary recognition hints; spelling corrections still apply during formatting."
+            return "Parakeet uses more storage and skips vocabulary hints during recognition. Spelling corrections still apply during formatting."
         }
     }
 
@@ -670,10 +729,6 @@ struct SettingsView: View {
         Bundle.main.object(
             forInfoDictionaryKey: "CFBundleShortVersionString"
         ) as? String ?? "—"
-    }
-
-    private var settingsSessionDuration: DictationSessionDuration {
-        DictationSessionDuration(rawValue: sessionDurationRaw) ?? .fiveMinutes
     }
 
     private var appleIntelligenceAvailable: Bool {
@@ -687,12 +742,11 @@ struct SettingsView: View {
 
     private var cleanupFooterText: String {
         guard appleIntelligenceAvailable else {
-            return "Apple Intelligence isn't available on this device, so Murmur uses its built-in cleanup for punctuation and capitalization."
+            return "Apple Intelligence is unavailable. Murmur uses built-in punctuation and capitalization."
         }
-        if aiCleanupEnabled {
-            return "Removes filler words and restructures what you said into clean sentences on-device with Apple's model, shaped for the field you are typing in. It never adds facts, summarizes or answers — only formats what you spoke."
-        }
-        return "Off: Murmur uses its built-in punctuation cleanup. Turn this on to have Apple's on-device model format your dictation as written prose."
+        return aiCleanupEnabled
+            ? "Apple Intelligence removes filler words and formats your speech on this iPhone."
+            : "Murmur uses built-in punctuation and capitalization."
     }
 
     private var historyRetention: HistoryRetention {
@@ -743,145 +797,7 @@ struct SettingsView: View {
 
     var body: some View {
         List {
-            Section("Vocabulary & Snippets") {
-                NavigationLink {
-                    PersonalDictionaryView()
-                } label: {
-                    settingsRow(
-                        icon: "book.closed.fill",
-                        color: .green,
-                        title: "Vocabulary",
-                        value: "\(PersonalDictionary.enabledEntries.count)"
-                    )
-                }
-
-                NavigationLink {
-                    SnippetsView(store: snippetStore)
-                } label: {
-                    settingsRow(
-                        icon: "textformat",
-                        color: .indigo,
-                        title: "Snippets",
-                        value: snippetCountText
-                    )
-                }
-
-            }
-            Section {
-                NavigationLink {
-                    LanguageView()
-                } label: {
-                    settingsRow(
-                        icon: "globe",
-                        color: .orange,
-                        title: "Language",
-                        value: languageSummary
-                    )
-                }
-
-            } header: {
-                Text("Dictation")
-            }
-
-            Section {
-                Picker("Stop after silence", selection: $silenceModeRaw) {
-                    ForEach(RecordingSilenceMode.allCases) { mode in
-                        Text(mode.title).tag(mode.rawValue)
-                    }
-                }
-                Toggle("Live transcript preview", isOn: $livePreviewEnabled)
-                Toggle("Review before keyboard insertion", isOn: $reviewBeforeInsertion)
-            } header: {
-                Text("Recording")
-            } footer: {
-                Text("Quick message stops after 2 seconds of silence; Thinking time waits 10 seconds. Stop manually waits for you. Preview uses the local model and shows recent speech; final text may change.")
-            }
-
-            Section {
-                Text("Add Dictate to Clipboard or Capture a Voice Note in Shortcuts, then assign it to your iPhone’s Action Button. Run the shortcut again while recording to finish. Text is saved locally; clipboard capture copies after transcription when Murmur is active.")
-                    .font(.subheadline).foregroundStyle(.secondary)
-            } header: {
-                Text("Action Button & Shortcuts")
-            }
-
-            Section {
-                Toggle(isOn: $aiCleanupEnabled) {
-                    settingsRow(
-                        icon: "wand.and.stars",
-                        color: .pink,
-                        title: "Apple Intelligence cleanup"
-                    )
-                }
-
-                NavigationLink {
-                    FormattingSurfaceView()
-                } label: {
-                    settingsRow(
-                        icon: "text.alignleft",
-                        color: .purple,
-                        title: "Formatting style",
-                        value: DictationSurface(rawValue: formattingSurfaceRaw)?.title ?? "Automatic"
-                    )
-                }
-            } header: {
-                Text("Formatting")
-            } footer: {
-                Text(cleanupFooterText)
-            }
-
-            Section {
-                Button("Open keyboard settings", systemImage: "keyboard") {
-                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-                }
-                Text("Enable Murmur in Settings → General → Keyboard → Keyboards, then allow Full Access for dictation and the five most recent saved messages. Cloud recognition is optional.")
-                    .font(.footnote).foregroundStyle(.secondary)
-                Toggle(isOn: $keyHapticsEnabled) {
-                    settingsRow(
-                        icon: "hand.tap.fill",
-                        color: .teal,
-                        title: "Key haptics"
-                    )
-                }
-                .onChange(of: keyHapticsEnabled) {
-                    SharedDefaults.setKeyHapticsEnabled(keyHapticsEnabled)
-                }
-            } header: {
-                Text("Keyboard")
-            } footer: {
-                Text("A small tap for each key press. Off by default. Keyboard feedback never plays audio clicks.")
-            }
-
-            Section {
-                NavigationLink {
-                    ThemeView()
-                } label: {
-                    settingsRow(
-                        icon: "paintpalette.fill",
-                        color: .purple,
-                        title: "Theme",
-                        value: appearanceModeDisplay
-                    )
-                }
-            } header: {
-                Text("Appearance")
-            }
-
-            Section {
-                NavigationLink {
-                    HistoryRetentionView(store: store)
-                } label: {
-                    settingsRow(
-                        icon: "clock.arrow.circlepath",
-                        color: .blue,
-                        title: "Dictation history",
-                        value: historyRetention.title
-                    )
-                }
-            } header: {
-                Text("Privacy & Storage")
-            }
-
-            Section {
+            Section("Models") {
                 Picker(selection: Binding(
                     get: { transcriptionService.selectedEngine },
                     set: { transcriptionService.setEngine($0) }
@@ -910,25 +826,134 @@ struct SettingsView: View {
                     }
                     .pickerStyle(.menu)
                 }
-            } header: {
-                Text("Models")
-            } footer: {
-                Text(footerTextForEngine)
-            }
 
-            Section {
-                ModelStatusView(service: transcriptionService)
                 if transcriptionService.isModelSwitchDeferred {
                     Label("Your new model will be used after this dictation finishes.", systemImage: "clock")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
-                Button("Reload Model") {
-                    Task {
-                        await transcriptionService.unloadModel()
-                        await transcriptionService.loadModel()
+                if transcriptionService.modelState != .loaded {
+                    ModelStatusView(service: transcriptionService)
+                }
+                DisclosureGroup("Model details") {
+                    if transcriptionService.modelState == .loaded {
+                        ModelStatusView(service: transcriptionService)
+                    }
+                    Text(footerTextForEngine)
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Button("Reload Model") {
+                        Task {
+                            await transcriptionService.unloadModel()
+                            await transcriptionService.loadModel()
+                        }
+                    }
+                    .disabled(transcriptionService.modelState == .loading || transcriptionService.isTranscribing || capture.recorder.isRecording || capture.captureStartPending || capture.isProcessing)
+                }
+            }
+
+            Section {
+                NavigationLink {
+                    FormattingSurfaceView()
+                } label: {
+                    settingsRow(
+                        icon: "text.alignleft",
+                        color: .purple,
+                        title: "Formatting style",
+                        value: DictationSurface(rawValue: formattingSurfaceRaw)?.title ?? "Automatic"
+                    )
+                }
+                Toggle(isOn: $aiCleanupEnabled) {
+                    settingsRow(
+                        icon: "wand.and.stars",
+                        color: .pink,
+                        title: "Apple Intelligence cleanup"
+                    )
+                }
+            } header: {
+                Text("Formatting")
+            } footer: {
+                Text(cleanupFooterText)
+            }
+
+            Section("Dictation") {
+                NavigationLink {
+                    LanguageView()
+                } label: {
+                    settingsRow(
+                        icon: "globe",
+                        color: .orange,
+                        title: "Language",
+                        value: languageSummary
+                    )
+                }
+                NavigationLink {
+                    PersonalDictionaryView()
+                } label: {
+                    settingsRow(
+                        icon: "book.closed.fill",
+                        color: .green,
+                        title: "Vocabulary",
+                        value: "\(PersonalDictionary.enabledEntries.count)"
+                    )
+                }
+
+                NavigationLink {
+                    SnippetsView(store: snippetStore)
+                } label: {
+                    settingsRow(
+                        icon: "textformat",
+                        color: .indigo,
+                        title: "Snippets",
+                        value: snippetCountText
+                    )
+                }
+            }
+
+            Section("Keyboard") {
+                Toggle(isOn: $keyHapticsEnabled) {
+                    settingsRow(
+                        icon: "hand.tap.fill",
+                        color: .teal,
+                        title: "Key haptics"
+                    )
+                }
+                .onChange(of: keyHapticsEnabled) {
+                    SharedDefaults.setKeyHapticsEnabled(keyHapticsEnabled)
+                }
+                Toggle("Review before keyboard insertion", isOn: $reviewBeforeInsertion)
+                DisclosureGroup("Keyboard setup") {
+                    Text("Add Murmur in Settings → General → Keyboard → Keyboards. Allow Full Access for dictation and recent messages.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Button("Open keyboard settings", systemImage: "keyboard") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                     }
                 }
-                .disabled(transcriptionService.modelState == .loading || transcriptionService.isTranscribing || capture.recorder.isRecording || capture.captureStartPending || capture.isProcessing)
+            }
+
+            Section("App") {
+                NavigationLink {
+                    ThemeView()
+                } label: {
+                    settingsRow(
+                        icon: "paintpalette.fill",
+                        color: .purple,
+                        title: "App theme",
+                        value: appearanceModeDisplay
+                    )
+                }
+                NavigationLink {
+                    HistoryRetentionView(store: store)
+                } label: {
+                    settingsRow(
+                        icon: "clock.arrow.circlepath",
+                        color: .blue,
+                        title: "Dictation history",
+                        value: historyRetention.title
+                    )
+                }
+                DisclosureGroup("Action Button & Shortcuts") {
+                    Text("Add Dictate to Clipboard or Capture a Voice Note in Shortcuts, then assign it to the Action Button. Run it again to finish. Clipboard capture copies the text when Murmur is active.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
             }
 
             // MARK: - Cloud Dictation Section
@@ -1090,12 +1115,8 @@ struct SettingsView: View {
                     }
                 }
                 .buttonStyle(.plain)
-            } header: {
-                Text("Support")
-            }
-
-            Section {
-                VStack(alignment: .leading, spacing: 8) {
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
                     Text("Murmur v\(appVersion)")
                         .font(.headline)
                     Text(cloudDictationEnabled
@@ -1106,7 +1127,21 @@ struct SettingsView: View {
                 }
                 .padding(.vertical, 4)
             }
+
+            Section {
+                Picker("Stop after silence", selection: $silenceModeRaw) {
+                    ForEach(RecordingSilenceMode.allCases) { mode in
+                        Text(mode.title).tag(mode.rawValue)
+                    }
+                }
+                Toggle("Live transcript preview", isOn: $livePreviewEnabled)
+            } header: {
+                Text("Recording")
+            } footer: {
+                Text("Quick message waits 2 seconds for more speech. Thinking time waits 10 seconds. Stop manually records until you finish. Live preview uses the local model and may differ from the final text.")
+            }
         }
+        .listSectionSpacing(.compact)
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
         .tint(murmurAccent)
@@ -1559,7 +1594,7 @@ private struct ThemeView: View {
                     .buttonStyle(.plain)
                 }
             } footer: {
-                Text("Auto follows your system setting. Murmur's keyboard matches the app you're typing in.")
+                Text("Auto follows your system setting. The keyboard always follows iOS.")
             }
         }
         .navigationTitle("Theme")
