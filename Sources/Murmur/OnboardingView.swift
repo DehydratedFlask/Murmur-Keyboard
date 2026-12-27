@@ -61,16 +61,25 @@ struct OnboardingView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 stepIndicator
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 24) {
-                        pageContent
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 24) {
+                            pageContent
+                        }
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, 20)
+                        .frame(maxWidth: 560, alignment: .leading)
+                        .frame(maxWidth: .infinity)
                     }
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 20)
-                    .frame(maxWidth: 560, alignment: .leading)
-                    .frame(maxWidth: .infinity)
+                    .scrollDismissesKeyboard(.interactively)
+                    // A keyboard switch can resize the viewport after focus
+                    // moves. Keep the test field clear of the Continue button.
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in
+                        guard testFieldFocused else { return }
+                        proxy.scrollTo(progress.currentStep, anchor: .center)
+                    }
                 }
-                .scrollDismissesKeyboard(.interactively)
+                footer
             }
             .navigationTitle("Set Up Murmur")
             .navigationBarTitleDisplayMode(.inline)
@@ -83,9 +92,6 @@ struct OnboardingView: View {
                         .accessibilityIdentifier("onboarding-back")
                     }
                 }
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                footer
             }
         }
         .tint(onboardingAccent)
@@ -338,7 +344,7 @@ struct OnboardingView: View {
             testField(
                 placeholder: "Tap here and type with the Murmur keyboard"
             )
-            .id("keyboard-test-field")
+            .id(OnboardingProgress.Step.keyboard)
 
             statusCard(
                 isDone: progress.keyboardDetected,
@@ -383,7 +389,7 @@ struct OnboardingView: View {
             testField(
                 placeholder: "Type one more letter with Murmur"
             )
-            .id("full-access-test-field")
+            .id(OnboardingProgress.Step.fullAccess)
 
             statusCard(
                 isDone: progress.fullAccessGranted,
