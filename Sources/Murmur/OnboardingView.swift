@@ -42,6 +42,7 @@ struct OnboardingView: View {
     @State private var isRequestingPermission = false
     @State private var keyboardTestText = ""
     @FocusState private var testFieldFocused: Bool
+    @State private var viewportHeight: CGFloat = 0
     @State private var settingsError: String?
     @State private var setupObserverInstalled = false
     @State private var onboardingTask: Task<Void, Never>?
@@ -72,10 +73,12 @@ struct OnboardingView: View {
                         .frame(maxWidth: .infinity)
                     }
                     .scrollDismissesKeyboard(.interactively)
-                    // Wait for the keyboard to settle so we don't fight
-                    // the user's drag during interactive dismissal.
-                    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
-                        guard testFieldFocused else { return }
+                    // A taller keyboard can cover the field without a new
+                    // focus event. Leave expanding space alone during dismissal.
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                        let shrank = height < viewportHeight
+                        viewportHeight = height
+                        guard shrank, testFieldFocused else { return }
                         proxy.scrollTo(progress.currentStep, anchor: .center)
                     }
                 }
