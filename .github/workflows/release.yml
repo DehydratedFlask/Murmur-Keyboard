@@ -3,8 +3,7 @@ name: Release
 # Publishes an unsigned device IPA as a GitHub release.
 #
 # Run it from the Actions tab (Run workflow) with a tag such as v3.1.2, or push a
-# tag that starts with "v". The release is created from RELEASE_NOTES_V3.1.2.md
-# and the IPA is attached to it.
+# tag that starts with "v". GitHub generates the release notes for each tag.
 #
 # The build is unsigned on purpose: it is the arm64 device build used for
 # downstream signing and verification, exactly like the 3.0 release. Signing
@@ -67,7 +66,7 @@ jobs:
         with:
           tag_name: ${{ inputs.tag || github.ref_name }}
           name: ${{ inputs.tag || github.ref_name }}
-          body_path: RELEASE_NOTES_V3.1.2.md
+          generate_release_notes: true
           files: Murmur.ipa
           fail_on_unmatched_files: true
           draft: false

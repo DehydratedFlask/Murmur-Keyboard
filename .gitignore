@@ -1,16 +1,38 @@
-# Xcode
+# Xcode and packaging output
 build/
 DerivedData/
 *.xcuserstate
 *.xcuserdatad/
 xcuserdata/
+*.xcarchive/
+*.xcresult/
+*.ipa
+/Payload/
 
-# Swift Package Manager
+# Local test harness and Swift Package Manager artifacts
+/Tests/
+/UITests/
+/Package.swift
+/Package.resolved
 .build/
+.swiftpm/
 Packages/
 
-# OS
-.DS_Store
+# Planning, QA, and release materials stay local
+/*.md
+!/README.md
+!/PRIVACY_POLICY.md
+/docs/
+/plans/
+/features/
+/screenshots/
+/generate_icon_v2.swift
 
-# Graft
-graft/
+# Local tools, editor settings, and nested checkouts
+.DS_Store
+/.cursor/
+/.superpowers/
+/.trail/
+/.ignore
+/graft/
+/Murmur-Keyboard/

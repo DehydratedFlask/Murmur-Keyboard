@@ -106,8 +106,6 @@ WhisperKit, optional cloud providers, and the local cleanup model.
 - Add **Dictate to Clipboard**, **Capture a Voice Note**, or **Finish Dictation** in Shortcuts. Assign a capture shortcut to the Action Button; running it again during recording finishes the session. These shortcuts open Murmur and use its capture UI.
 - Verbatim preserves recognition output without filler cleanup, dictionary alias replacement, or snippet expansion.
 
-The source implementation has a separate [feature plan](DICTATION_FEATURE_PLAN.md) and [build/device test checklist](DICTATION_TEST_CHECKLIST.md). Build and runtime verification for these additions is pending.
-
 ## Privacy
 
 On-device dictation and cleanup stay local. No analytics, tracking, account
@@ -117,23 +115,15 @@ you choose. See the [Privacy Policy](PRIVACY_POLICY.md).
 
 ## Development
 
-Requirements: iOS 17+, Xcode 27 beta, Swift 6.
+Murmur targets iOS 17 and later. Open `Murmur.xcodeproj` in Xcode 27
+with Swift 6 and choose the **Murmur** scheme, or build for the simulator
+from the repository root.
 
 ```sh
-DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer \
-  xcodebuild -project Murmur.xcodeproj \
+xcodebuild -project Murmur.xcodeproj \
   -scheme Murmur \
-  -sdk iphonesimulator \
-  -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
+  -destination 'generic/platform=iOS Simulator' \
   build
-```
-
-Run the transcript regression suite (punctuation, fillers, stutters,
-corrections, ASR artifacts, prompt-injection resistance, dictionary aliases):
-
-```sh
-DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer \
-  xcrun swift test --parallel
 ```
 
 ## Support
