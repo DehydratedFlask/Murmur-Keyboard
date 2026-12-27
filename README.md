@@ -5,8 +5,6 @@
 **The voice keyboard that speaks *your* language.**
 On-device transcription with Parakeet or Whisper, polished into the text you meant to write — never a verbatim dump of pauses and stutters.
 
-<img src="screenshots/screenshot-promax-main.png" alt="Murmur running on iPhone" width="320" />
-
 [![iOS](https://img.shields.io/badge/iOS-17+-0af?logo=ios&logoColor=white)](#development)
 [![Swift](https://img.shields.io/badge/swift-6-F05138?logo=swift)](https://swift.org)
 [![Privacy](https://img.shields.io/badge/transcription-on--device-10b981)](#privacy)
