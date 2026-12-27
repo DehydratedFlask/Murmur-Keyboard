@@ -7,19 +7,119 @@ import XCTest
 
 @MainActor
 final class TranscriptionServiceTests: XCTestCase {
-    func testFirstLaunchDefaultsToWhisperTinyAndRespectsSavedModel() {
+    func testFirstLaunchLoadsParakeetAndRespectsSavedWhisperChoice() async throws {
         let preferences = PreferencesSnapshot()
         defer { preferences.restore() }
         UserDefaults.standard.removeObject(forKey: TranscriptionEngine.storageKey)
         UserDefaults.standard.removeObject(forKey: "selectedWhisperModel")
-        let fresh = TranscriptionService(runtime: ControlledModelBackend())
-        XCTAssertEqual(fresh.selectedEngine, .whisper)
+        let backend = ControlledModelBackend()
+        let fresh = TranscriptionService(runtime: backend)
+        XCTAssertEqual(fresh.selectedEngine, .parakeet)
         XCTAssertEqual(fresh.selectedModel, .tiny)
+        let load = Task { await fresh.loadModel() }
+        try await waitUntil { await backend.loadCount == 1 }
+        await backend.finishLoad()
+        await load.value
+        XCTAssertEqual(fresh.activeModelLabel, "Parakeet")
 
+        TranscriptionEngine.whisper.persist()
         UserDefaults.standard.set(WhisperModel.base.rawValue, forKey: "selectedWhisperModel")
         let returning = TranscriptionService(runtime: ControlledModelBackend())
+        XCTAssertEqual(returning.selectedEngine, .whisper)
         XCTAssertEqual(returning.selectedModel, .base)
     }
+
+    func testLegacyWhisperChoiceSurvivesWithoutAnEngineKey() {
+        let preferences = PreferencesSnapshot()
+        defer { preferences.restore() }
+        UserDefaults.standard.removeObject(forKey: TranscriptionEngine.storageKey)
+        for model in WhisperModel.allCases {
+            UserDefaults.standard.set(model.rawValue, forKey: "selectedWhisperModel")
+            let service = TranscriptionService(runtime: ControlledModelBackend())
+            XCTAssertEqual(service.selectedEngine, .whisper)
+            XCTAssertEqual(service.selectedModel, model)
+        }
+    }
+
+    func testExplicitParakeetOverridesSavedWhisperVariant() {
+        let preferences = PreferencesSnapshot()
+        defer { preferences.restore() }
+        TranscriptionEngine.parakeet.persist()
+        UserDefaults.standard.set(WhisperModel.base.rawValue, forKey: "selectedWhisperModel")
+        let service = TranscriptionService(runtime: ControlledModelBackend())
+        XCTAssertEqual(service.selectedEngine, .parakeet)
+        XCTAssertEqual(service.selectedModel, .base)
+    }
+
+    func testLanguageDefaultTracksNewCapturesWithoutReplacingExplicitChoices() async throws {
+        let preferences = PreferencesSnapshot()
+        defer { preferences.restore() }
+        UserDefaults.standard.removeObject(forKey: TranscriptionEngine.storageKey)
+        UserDefaults.standard.removeObject(forKey: "selectedWhisperModel")
+        let backend = ControlledModelBackend()
+        let service = TranscriptionService(runtime: backend)
+
+        service.beginCapture(defaultEngine: .whisper)
+        try await waitUntil { await backend.loadCount == 1 }
+        await backend.finishLoad()
+        try await waitUntil { service.modelState == .loaded }
+        XCTAssertEqual(service.activeModelLabel, "Whisper Tiny")
+        XCTAssertNil(TranscriptionEngine.persisted)
+        service.beginCapture(defaultEngine: .parakeet)
+        XCTAssertEqual(service.selectedEngine, .whisper)
+        service.endCapture()
+        service.endCapture()
+
+        service.selectedModel = .base
+        try await waitUntil { await backend.loadCount == 2 }
+        await backend.finishLoad()
+        try await waitUntil { service.activeModelLabel == "Whisper Base" }
+        XCTAssertNil(TranscriptionEngine.persisted)
+        let relaunched = TranscriptionService(runtime: ControlledModelBackend())
+        XCTAssertEqual(relaunched.selectedEngine, .parakeet)
+        XCTAssertEqual(relaunched.selectedModel, .base)
+
+        service.beginCapture(defaultEngine: .parakeet)
+        try await waitUntil { await backend.loadCount == 3 }
+        await backend.finishLoad()
+        try await waitUntil { service.modelState == .loaded }
+        XCTAssertEqual(service.activeModelLabel, "Parakeet")
+        service.endCapture()
+
+        service.setEngine(.parakeet)
+        service.beginCapture(defaultEngine: .whisper)
+        XCTAssertEqual(service.selectedEngine, .parakeet)
+        service.endCapture()
+    }
+
+    #if canImport(Murmur)
+    func testNativeStartupRespectsActiveLanguageAndExplicitEngine() {
+        let preferences = PreferencesSnapshot()
+        let suite = SharedDefaults.suite
+        let auto = suite.object(forKey: MurmurPreferences.autoDetectLanguageKey)
+        let languages = suite.object(forKey: MurmurPreferences.selectedLanguagesKey)
+        defer {
+            preferences.restore()
+            suite.set(auto, forKey: MurmurPreferences.autoDetectLanguageKey)
+            suite.set(languages, forKey: MurmurPreferences.selectedLanguagesKey)
+        }
+        UserDefaults.standard.removeObject(forKey: TranscriptionEngine.storageKey)
+        UserDefaults.standard.removeObject(forKey: "selectedWhisperModel")
+
+        MurmurPreferences.autoDetectLanguage = false
+        MurmurPreferences.selectedLanguageCodes = ["fr"]
+        XCTAssertEqual(TranscriptionService().selectedEngine, .parakeet)
+        for code in ["tr", "no", "ja", "zh"] {
+            MurmurPreferences.selectedLanguageCodes = [code]
+            XCTAssertEqual(TranscriptionService().selectedEngine, .whisper, code)
+        }
+        MurmurPreferences.autoDetectLanguage = true
+        XCTAssertEqual(TranscriptionService().selectedEngine, .parakeet)
+        MurmurPreferences.autoDetectLanguage = false
+        TranscriptionEngine.parakeet.persist()
+        XCTAssertEqual(TranscriptionService().selectedEngine, .parakeet)
+    }
+    #endif
 
     func testConcurrentLoadCallersShareOneLoad() async throws {
         let preferences = PreferencesSnapshot()

@@ -1,12 +1,12 @@
 # Murmur - Privacy Policy
 
-**Last updated:** December 24, 2026
+**Last updated:** December 27, 2026
 
 ## Overview
 
 Murmur is a voice-to-text iPhone app with a custom keyboard extension. By
-default, Murmur transcribes speech on-device using Apple's Core ML and the
-WhisperKit framework. An optional cloud dictation mode is available only when
+default, Murmur transcribes speech on-device using Parakeet through FluidAudio.
+You can also choose Whisper through WhisperKit. An optional cloud dictation mode is available only when
 you enable it and configure a supported provider.
 
 ## Data Collection
@@ -17,7 +17,7 @@ transcriptions for advertising or tracking.** Specifically:
 - **No accounts.** Murmur does not require sign-up, login, or account creation.
 - **No analytics or tracking.** Murmur does not use analytics SDKs, advertising SDKs, trackers, or third-party crash reporting services.
 - **On-device by default.** Unless you enable cloud dictation, your speech is
-  processed locally using an on-device Whisper model.
+  processed locally using Parakeet or Whisper.
 - **No Murmur cloud storage.** Murmur has no server or remote database for your
   audio, transcriptions, history, or personal dictionary.
 - **Optional providers.** When cloud dictation is enabled, Murmur sends the
@@ -60,7 +60,11 @@ History follows your retention setting independently of the 15-minute handoff. E
 
 ## Model Download
 
-On first launch, Murmur may download the selected Whisper model over **HTTPS** so transcription can run fully on-device afterward. This is a one-time model download provided through WhisperKit's model distribution pipeline, which may use Apple-hosted or Hugging Face-hosted content delivery infrastructure. After the model is downloaded, Murmur does not require internet access for transcription.
+Murmur downloads the selected speech model during setup or when you choose
+a model that is not yet on your device. Parakeet uses FluidAudio for model
+downloads and Whisper uses WhisperKit. These downloads may use Apple or
+Hugging Face infrastructure over HTTPS. Once the model is ready, on-device
+transcription works offline.
 
 ## Data Storage
 

@@ -12,19 +12,15 @@ struct DictateView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(capture.recorder.isRecording ? "Take your time." : "A thought, ready to write.")
-                        .font(.title2.bold())
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(CloudTranscriptionService.isReady
-                         ? "Dictation uses your configured cloud provider, with a local fallback."
-                         : "Speak naturally. Recognition and formatting run on this iPhone.")
-                        .font(.body).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 12) {
+                    if CloudTranscriptionService.isReady {
+                        Label("Dictating with \(CloudTranscriptionService.selectedProvider.displayName) · On-device fallback", systemImage: "cloud")
+                            .font(.subheadline.weight(.medium))
+                    }
+                    ModelStatusView(service: capture.transcriptionService)
                 }
-
-                ModelStatusView(service: capture.transcriptionService)
-                    .padding(16)
-                    .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+                .padding(16)
+                .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
 
                 if capture.recorder.isRecording {
                     CaptureControlsView(capture: capture)
@@ -57,8 +53,10 @@ struct DictateView: View {
                     .buttonStyle(.plain)
                     .disabled(capture.captureStartPending || capture.recorder.isStarting)
                     .accessibilityHint("Starts saving audio immediately, even while the speech model prepares.")
-                    Text("Recording can begin before the model is ready. Your audio stays available if preparation fails.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                    if capture.transcriptionService.modelState != .loaded {
+                        Text("You can record now. If setup fails, your audio stays saved.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                 }
 
                 if let latest = capture.store.entries.first {
@@ -87,7 +85,7 @@ struct DictateView: View {
                     }
                     .buttonStyle(.bordered)
                 }
-                Button("Keyboard setup and dictation preferences", systemImage: "slider.horizontal.3", action: showSettings)
+                Button("Dictation settings", systemImage: "slider.horizontal.3", action: showSettings)
                     .font(.subheadline)
             }
             .padding(20)

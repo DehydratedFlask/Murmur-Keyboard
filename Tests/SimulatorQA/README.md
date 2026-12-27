@@ -33,7 +33,7 @@ Tests/SimulatorQA/check-keyboard-crash.sh
    state, errors, and any blank or stuck screen.
 4. Terminate and relaunch. Record how long until **Ready for on-device
    recognition**.
-5. In Settings, expand **Model details**, tap **Reload Model** and confirm the model returns to ready.
+5. In **Settings → On-device models**, tap **Reload Model** and confirm the model returns to ready.
 
 Pass: cold start and relaunch both reach ready, with no blank or stuck screen.
 
@@ -52,6 +52,11 @@ Pass: every page blocks Continue until its requirement is met, stale keyboard re
 
 With Murmur selected in a text field, type letters, delete, space, return, and
 shift. Switch letter, number, and symbol modes.
+
+With Full Access enabled, check that the toolbar has no standalone style
+picker. Open the sliders menu, change **Formatting style**, and confirm the
+selection in Dictate and Settings. Check the suggestion, History, and
+Start/Insert controls on a narrow screen.
 
 With the keyboard visible, switch iOS between Light and Dark. Repeat after
 switching apps and returning from dictation. Check letter keys, numbers,
@@ -73,8 +78,17 @@ Exercise onboarding, microphone permission, Dictate / History / Settings,
 vocabulary, snippets, language, recording controls, history, theme, keyboard
 setup, and keyboard switching.
 
-Check that Settings starts with Models (Whisper Tiny on first launch), then
-Formatting, with Recording last. Choose another model and relaunch.
+Check that Dictate opens with the compact title and model status. Verify
+the language and formatting menus are accessible above Start recording.
+Check that Settings starts with dictation and keyboard controls. Open
+**On-device models** and verify Parakeet on first launch. Before manually
+choosing an engine, select Japanese and start a recording. Confirm Whisper
+loads. Change the Whisper size to Base, switch back to auto-detect, and verify
+the next recording uses Parakeet. Relaunch and check the same behavior.
+Check that an upgrade with only a saved Whisper Base variant still uses
+Whisper Base. On a fresh install, select Whisper
+Base, relaunch, and confirm both choices persist. Open **Cloud dictation**,
+cancel the disclosure, and verify the setting remains off.
 
 Pass: each control opens and keeps the choice the user made. Recording needs a
 microphone; the simulator may not provide one.
