@@ -255,7 +255,8 @@ final class CaptureCoordinator: ObservableObject {
             handleRecordingStartFailure(RecordingError.noPermission)
             return
         }
-        transcriptionService.beginCapture()
+        let languageCode = MurmurPreferences.primaryLanguageCode
+        transcriptionService.beginCapture(defaultEngine: .defaultEngine(for: languageCode))
         holdsCaptureLease = true
         prepareModel()
 
@@ -284,7 +285,7 @@ final class CaptureCoordinator: ObservableObject {
         do {
             draft = try draftStore.create(
                 destination: captureDestination, surface: surface,
-                languageCode: MurmurPreferences.primaryLanguageCode, before: hint.before, after: hint.after
+                languageCode: languageCode, before: hint.before, after: hint.after
             )
         } catch {
             handleRecordingStartFailure(error)
@@ -433,7 +434,7 @@ final class CaptureCoordinator: ObservableObject {
         processingCancellationRequested = false
         isProcessing = true
         if !holdsCaptureLease {
-            transcriptionService.beginCapture()
+            transcriptionService.beginCapture(defaultEngine: .defaultEngine(for: draft.languageCode))
             holdsCaptureLease = true
         }
         beginFinalization()

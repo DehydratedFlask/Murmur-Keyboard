@@ -226,10 +226,21 @@ actor NativeModelRuntime: ModelRuntimeBackend {
     }
 }
 
+extension TranscriptionEngine {
+    /// Use the same language mapping as the Parakeet decoder above.
+    static func defaultEngine(for languageCode: String?) -> TranscriptionEngine {
+        guard let languageCode else { return .parakeet }
+        return Language(rawValue: languageCode) == nil ? .whisper : .parakeet
+    }
+}
+
 @MainActor
 extension TranscriptionService {
     convenience init() {
-        self.init(runtime: NativeModelRuntime()) { ready, progress in
+        self.init(
+            runtime: NativeModelRuntime(),
+            defaultEngine: .defaultEngine(for: MurmurPreferences.primaryLanguageCode)
+        ) { ready, progress in
             SharedDefaults.setModelReady(ready, progressText: progress)
         }
     }

@@ -81,7 +81,11 @@ setup, and keyboard switching.
 Check that Dictate opens with the compact title and model status. Verify
 the language and formatting menus are accessible above Start recording.
 Check that Settings starts with dictation and keyboard controls. Open
-**On-device models** and verify Parakeet on first launch. Select Whisper
+**On-device models** and verify Parakeet on first launch. Before manually
+choosing an engine, select Japanese and start a recording. Confirm Whisper
+loads. Switch back to auto-detect and verify the next recording uses Parakeet.
+Check that an upgrade with only a saved Whisper Base variant still uses
+Whisper Base. On a fresh install, select Whisper
 Base, relaunch, and confirm both choices persist. Open **Cloud dictation**,
 cancel the disclosure, and verify the setting remains off.
 

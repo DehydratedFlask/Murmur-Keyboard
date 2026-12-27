@@ -32,12 +32,15 @@ final class TranscriptionService: ObservableObject {
 
     var isModelSwitchDeferred: Bool { policy.isSwitchDeferred }
 
-    init(runtime: any ModelRuntimeBackend, readinessChanged: @escaping @MainActor (Bool, String?) -> Void = { _, _ in }) {
+    init(
+        runtime: any ModelRuntimeBackend,
+        defaultEngine: TranscriptionEngine = .parakeet,
+        readinessChanged: @escaping @MainActor (Bool, String?) -> Void = { _, _ in }
+    ) {
         self.runtime = runtime
         self.readinessChanged = readinessChanged
-        let engine = TranscriptionEngine.persisted
-        let model = UserDefaults.standard.string(forKey: "selectedWhisperModel")
-            .flatMap(WhisperModel.init(rawValue:)) ?? .tiny
+        let engine = TranscriptionEngine.persisted ?? defaultEngine
+        let model = WhisperModel.persisted ?? .tiny
         selectedEngine = engine
         selectedModel = model
         policy = ModelSchedulingPolicy(selection: ModelSelection(engine: engine, whisperModel: model))
@@ -52,9 +55,9 @@ final class TranscriptionService: ObservableObject {
     }
 
     func setEngine(_ engine: TranscriptionEngine) {
+        engine.persist()
         guard engine != selectedEngine else { return }
         selectedEngine = engine
-        engine.persist()
         selectionChanged()
     }
 
@@ -68,7 +71,14 @@ final class TranscriptionService: ObservableObject {
 
     /// Pin selection before starting capture. Keep the lease until final
     /// processing/cancellation has finished; nested recognition leases are safe.
-    func beginCapture() {
+    func beginCapture(defaultEngine: TranscriptionEngine? = nil) {
+        // A keyboard language change or a saved draft can require a different
+        // model. Never override a user choice or switch during a nested lease.
+        if policy.captureCount == 0, let defaultEngine, selectedEngine != defaultEngine,
+           TranscriptionEngine.persisted == nil {
+            selectedEngine = defaultEngine
+            selectionChanged()
+        }
         policy.beginCapture()
     }
 
@@ -320,6 +330,10 @@ enum WhisperModel: String, CaseIterable, Identifiable, Sendable {
     case tiny
     case base
 
+    static var persisted: WhisperModel? {
+        UserDefaults.standard.string(forKey: "selectedWhisperModel").flatMap(WhisperModel.init(rawValue:))
+    }
+
     var id: String { rawValue }
 
     var displayName: String {
@@ -381,9 +395,13 @@ enum TranscriptionEngine: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    static var persisted: TranscriptionEngine {
-        UserDefaults.standard.string(forKey: storageKey)
-            .flatMap(TranscriptionEngine.init(rawValue:)) ?? .parakeet
+    static var persisted: TranscriptionEngine? {
+        if let raw = UserDefaults.standard.string(forKey: storageKey),
+           let engine = TranscriptionEngine(rawValue: raw) {
+            return engine
+        }
+        // Older versions saved the Whisper variant without saving an engine.
+        return WhisperModel.persisted == nil ? nil : .whisper
     }
 
     func persist() {

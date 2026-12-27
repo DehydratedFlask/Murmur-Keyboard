@@ -102,7 +102,7 @@ WhisperKit, optional cloud providers, and the local cleanup model.
 
 - Interrupted/failed recordings stay in **Saved recording** cards. Retry the same audio, keep it for later, export it, or discard it. Successful transcription removes recovery audio after history is saved.
 - Tap history to edit text, restore original recognition output or polished text, and save a confirmed spelling correction to Vocabulary. Older history remains readable; originals are available only for new dictations.
-- Parakeet is the default when no engine is saved. Choose Whisper or check download status in **Settings → On-device models**. Optional cloud transcription has its own page under **Settings → Cloud dictation**.
+- Parakeet is the default for automatic detection and supported languages. If your selected language needs Whisper, Murmur chooses it automatically unless you’ve explicitly chosen an engine. Earlier Whisper model choices are preserved. Change the engine or check download status in **Settings → On-device models**. Optional cloud transcription has its own page under **Settings → Cloud dictation**.
 - Pause/resume a recording and choose **Quick message**, **Thinking time**, or **Stop manually** in Settings. Live preview shows provisional recent speech using the existing local model.
 - Open the keyboard’s sliders menu to change **Formatting style** or **Dictation language**. Enable **Review before inserting** to review or edit finished text before inserting it.
 - Add **Dictate to Clipboard**, **Capture a Voice Note**, or **Finish Dictation** in Shortcuts. Assign a capture shortcut to the Action Button; running it again during recording finishes the session. These shortcuts open Murmur and use its capture UI.

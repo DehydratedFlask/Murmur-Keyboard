@@ -548,13 +548,6 @@ struct DictationLanguage: Identifiable, Hashable, Sendable {
     static func named(_ code: String) -> DictationLanguage? {
         all.first { $0.code == code }
     }
-
-    /// Parakeet v3 covers 25 European languages; Whisper covers the rest.
-    var isParakeetSupported: Bool {
-        ["en", "es", "fr", "de", "it", "pt", "nl", "pl", "ru", "uk", "tr",
-         "sv", "no", "da", "fi", "cs", "sk", "sl", "hr", "ro", "hu", "el",
-         "bg", "et", "lv", "lt", "mt"].contains(code)
-    }
 }
 
 // Separate from the warm microphone session duration between dictations.
