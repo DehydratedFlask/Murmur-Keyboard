@@ -73,6 +73,10 @@ struct OnboardingView: View {
                         .frame(maxWidth: .infinity)
                     }
                     .scrollDismissesKeyboard(.interactively)
+                    // Focus and the initial keyboard resize can arrive in either order.
+                    .onChange(of: testFieldFocused) { _, focused in
+                        if focused { proxy.scrollTo(progress.currentStep, anchor: .center) }
+                    }
                     // A taller keyboard can cover the field without a new
                     // focus event. Leave expanding space alone during dismissal.
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
