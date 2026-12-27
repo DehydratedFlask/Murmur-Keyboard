@@ -761,9 +761,11 @@ enum TranscriptCleanupService {
         }
         guard novelContentWords.count <= max(2, output.count / 12) else { return false }
 
+        // A substitution such as “send it to Priya instead” loses its
+        // contrast if the formatter removes the correction marker.
         let protectedWords = input.filter {
             $0.rangeOfCharacter(from: .decimalDigits) != nil
-                || ["no", "not", "never", "without", "cannot"].contains($0)
+                || ["no", "not", "never", "without", "cannot", "instead"].contains($0)
         }
         guard protectedWords.allSatisfy(output.contains) else { return false }
 

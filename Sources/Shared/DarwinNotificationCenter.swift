@@ -36,6 +36,9 @@ enum DarwinNotificationCenter {
         case dictationStopRequested = "com.murmur.darwin.dictationStopRequested"
         case dictationPauseRequested = "com.murmur.darwin.dictationPauseRequested"
 
+        /// Keyboard → App: keyboard setup state was reported for the current attempt.
+        case keyboardSetupChanged = "com.murmur.darwin.keyboardSetupChanged"
+
         var cfName: CFNotificationName {
             CFNotificationName(rawValue as CFString)
         }

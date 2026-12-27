@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Bounded, deterministic typing policy. No platform spell checker or I/O.
@@ -98,30 +99,51 @@ struct KeyboardSuggestionContext: Equatable {
 }
 
 extension KeyboardSuggestionContext {
+    /// The controller's fallback UUID is shared by every unidentified field.
+    /// It is useful for immediate typing, but cannot authorize delayed edits.
+    func dictationLocation(missingDocumentID: UUID, hasText: @autoclosure () -> Bool) -> Self? {
+        guard documentID != missingDocumentID else { return nil }
+        if before?.isEmpty != false && after?.isEmpty != false && hasText() { return nil }
+        return self
+    }
+
     /// Never use a word suffix alone to authorize destructive or delayed edits.
     func matchesCaret(_ current: Self?) -> Bool {
         selectedText == nil && self == current
     }
 }
 
-/// Only the keyboard instance that started recording can authorize automatic
-/// insertion. Losing that evidence permanently switches this result to manual.
-struct DictationDestination {
-    private var origin: KeyboardSuggestionContext?
-    private let sessionID: String
+/// Survives the app switch even if iOS recreates the keyboard. Store only a
+/// session-specific fingerprint, never the field text or document identifier.
+struct DictationDestination: Codable {
+    let sessionID: String
+    private var fingerprint: Data?
+    var isValid: Bool { fingerprint != nil }
 
     init(sessionID: String, origin: KeyboardSuggestionContext?) {
         self.sessionID = sessionID
-        self.origin = origin
+        fingerprint = Self.fingerprint(sessionID: sessionID, context: origin)
+    }
+
+    private static func fingerprint(sessionID: String, context: KeyboardSuggestionContext?) -> Data? {
+        guard let context, context.selectedText?.isEmpty != false else { return nil }
+        // A host can report either nil or "" at the same empty boundary.
+        // Encode separate strings to distinguish a caret move from no change.
+        let parts = [sessionID, context.documentID.uuidString, context.before ?? "", context.after ?? ""]
+        guard let data = try? JSONEncoder().encode(parts) else { return nil }
+        return Data(SHA256.hash(data: data))
     }
 
     mutating func observe(_ current: KeyboardSuggestionContext?) {
-        if origin?.matchesCaret(current) != true { origin = nil }
+        guard isValid else { return }
+        if fingerprint != Self.fingerprint(sessionID: sessionID, context: current) {
+            fingerprint = nil
+        }
     }
 
     mutating func allowsAutomaticInsertion(session: String, current: KeyboardSuggestionContext?, review: Bool) -> Bool {
         guard session == sessionID else { return false }
         observe(review ? nil : current)
-        return origin != nil
+        return isValid
     }
 }

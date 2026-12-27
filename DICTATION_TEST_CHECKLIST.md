@@ -51,7 +51,9 @@ Implementation is complete in source. No build, simulator launch, automated test
 
 - [ ] Use the sliders menu to choose a formatting style and preferred language, then restart both app and keyboard. Settings must agree.
 - [ ] Dictate in the selected language through local and configured cloud engines. Language support still depends on the chosen engine/provider/model.
-- [ ] Turn **Review before keyboard insertion** off. Existing automatic insertion should work once per matching session.
+- [ ] Start from the keyboard. The swipe guide should appear once recording starts. Check that Pause, Resume, Finish, and Cancel still work. Starting a voice note inside Murmur should skip the guide.
+- [ ] Turn **Review before keyboard insertion** off. Swipe back to the original field, finish with the checkmark, and confirm the transcript inserts once without tapping Insert. Repeat with silence stop, an empty field, and a cursor in the middle of a sentence.
+- [ ] Repeat after terminating only the keyboard extension during recording. Returning to the same document and cursor should still insert once. Move the cursor or switch to another field before delivery and confirm that insertion waits for a tap.
 - [ ] Turn it on. Finished text should stay in the review panel until you tap the checkmark to insert.
 - [ ] Choose **Edit** in that panel, save a correction in Murmur, return to the host app, and insert. The revised text should appear once.
 - [ ] Leave review open for several minutes, then insert. Review handoff expires after 15 minutes; the history copy remains available afterward.
@@ -66,7 +68,7 @@ Implementation is complete in source. No build, simulator launch, automated test
 - [ ] Assign clipboard capture to the Action Button. Run again while recording to finish the current session.
 - [ ] Capture a note and verify it saves a text entry without replacing the clipboard.
 - [ ] Run Finish Dictation while a keyboard-origin recording is active, including while paused.
-- [ ] Test first launch/onboarding, denied microphone permission, and a model that has not finished downloading. Confirm requests are handled after setup or fail clearly.
+- [ ] Test the required onboarding walkthrough: each page blocks Continue until its requirement is met, denied microphone and incomplete model are handled, stale keyboard reports cannot unlock keyboard or Full Access, and Murmur only accepts typing performed by the Murmur keyboard in the test field.
 - [ ] If clipboard transcription finishes while Murmur is backgrounded, foreground it to complete clipboard delivery. History remains the fallback if the process is terminated.
 
 ## Implementation limits to assess

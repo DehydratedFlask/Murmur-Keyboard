@@ -303,7 +303,23 @@ enum SharedDefaults {
 
     // MARK: - Dictation Session
 
-    static func beginDictationSession(sessionID: String) {
+    private static let destinationKey = "dictationDestination"
+
+    static func dictationDestination(for sessionID: String) -> DictationDestination? {
+        guard let data = suite.data(forKey: destinationKey),
+              let destination = try? JSONDecoder().decode(DictationDestination.self, from: data),
+              destination.sessionID == sessionID, destination.isValid else { return nil }
+        return destination
+    }
+
+    static func invalidateDestination(for sessionID: String) {
+        guard suite.string(forKey: dictationSessionIDKey) == sessionID else { return }
+        suite.removeObject(forKey: destinationKey)
+    }
+
+    static func beginDictationSession(destination: DictationDestination) {
+        let sessionID = destination.sessionID
+        suite.set(try? JSONEncoder().encode(destination), forKey: destinationKey)
         clearLivePreview()
         suite.removeObject(forKey: "dictationPauseRequest")
         suite.set(sessionID, forKey: dictationSessionIDKey)
@@ -349,6 +365,7 @@ enum SharedDefaults {
     }
 
     static func clearDictationSession() {
+        suite.removeObject(forKey: destinationKey)
         clearLivePreview()
         suite.removeObject(forKey: "dictationPauseRequest")
         suite.removeObject(forKey: dictationSessionIDKey)
@@ -360,6 +377,7 @@ enum SharedDefaults {
     }
 
     static func abandonDictationSession(reason: String? = nil) {
+        suite.removeObject(forKey: destinationKey)
         suite.set(true, forKey: dictationAbandonedKey)
         if let reason, !reason.isEmpty {
             suite.set(reason, forKey: dictationFailureReasonKey)
@@ -472,6 +490,75 @@ enum SharedDefaults {
     /// Returns whether the keyboard extension has been activated at least once.
     static func isKeyboardActive() -> Bool {
         suite.bool(forKey: keyboardActiveKey)
+    }
+
+    // MARK: - Keyboard Setup Report
+
+    private static let onboardingAttemptIDKey = "onboardingSetupAttemptID"
+    private static let keyboardSetupReportKey = "keyboardSetupReport"
+
+    /// Starts a fresh setup attempt. Any previous attempt ID is replaced, so
+    /// stale keyboard reports cannot satisfy the new run.
+    static func startOnboardingSetupAttempt() -> String {
+        let attemptID = UUID().uuidString
+        suite.set(attemptID, forKey: onboardingAttemptIDKey)
+        suite.removeObject(forKey: keyboardSetupReportKey)
+        return attemptID
+    }
+
+    /// Returns the active attempt ID, or nil once onboarding is complete or
+    /// has not started.
+    static func activeOnboardingAttemptID() -> String? {
+        suite.string(forKey: onboardingAttemptIDKey)
+    }
+
+    static func endOnboardingSetupAttempt() {
+        suite.removeObject(forKey: onboardingAttemptIDKey)
+        clearKeyboardSetupReport()
+    }
+
+    /// Fresh setup state reported by the keyboard for the current onboarding
+    /// attempt. The app resets the token when onboarding starts so reports from
+    /// an earlier run cannot satisfy a later requirement.
+    typealias KeyboardSetupReport = OnboardingKeyboardReport
+
+    static func setKeyboardSetupReport(
+        attemptID: String,
+        isActive: Bool,
+        hasFullAccess: Bool,
+        typed: Bool,
+        typedWithFullAccess: Bool
+    ) {
+        let report: [String: Any] = [
+            "attemptID": attemptID,
+            "isActive": isActive,
+            "hasFullAccess": hasFullAccess,
+            "typed": typed,
+            "typedWithFullAccess": typedWithFullAccess,
+            "timestamp": Date().timeIntervalSince1970,
+        ]
+        suite.set(report, forKey: keyboardSetupReportKey)
+    }
+
+    static func keyboardSetupReport() -> KeyboardSetupReport? {
+        guard let raw = suite.dictionary(forKey: keyboardSetupReportKey),
+              let attemptID = raw["attemptID"] as? String,
+              let timestamp = raw["timestamp"] as? Double,
+              timestamp > 0 else {
+            return nil
+        }
+        return KeyboardSetupReport(
+            attemptID: attemptID,
+            isActive: raw["isActive"] as? Bool ?? false,
+            hasFullAccess: raw["hasFullAccess"] as? Bool ?? false,
+            typed: raw["typed"] as? Bool ?? false,
+            typedWithFullAccess: raw["typedWithFullAccess"] as? Bool ?? false,
+            timestamp: Date(timeIntervalSince1970: timestamp)
+        )
+    }
+
+    static func clearKeyboardSetupReport() {
+        suite.removeObject(forKey: keyboardSetupReportKey)
     }
 
     // MARK: - Full Access Flag

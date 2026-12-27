@@ -28,22 +28,37 @@ Tests/SimulatorQA/check-keyboard-crash.sh
 ## 1. On-device model load
 
 1. Delete the app, reinstall, and launch it for a cold start.
-2. Finish or skip onboarding far enough for model preparation to start.
+2. Complete the required onboarding pages through model preparation.
 3. Record the status text until it reads ready. Note download percent, load
    state, errors, and any blank or stuck screen.
 4. Terminate and relaunch. Record how long until **Ready for on-device
    recognition**.
-5. In Settings, tap **Reload Model** and confirm the model returns to ready.
+5. In Settings, expand **Model details**, tap **Reload Model** and confirm the model returns to ready.
 
 Pass: cold start and relaunch both reach ready, with no blank or stuck screen.
+
+## 1b. Required onboarding walkthrough
+
+1. Delete the app and launch it fresh. Confirm onboarding opens at **Set Up Murmur** with Do Not Disturb or another system prompt absent.
+2. Press **Continue** on Welcome. Confirm the **Allow the microphone** page blocks Continue until access is granted (test the denied path and the Settings return path).
+3. Continue to **Prepare the speech model**. Confirm Continue stays disabled while unloaded or loading and unlocks only when the model is ready.
+4. Continue to **Add and test the keyboard**. Add Murmur in Settings and enable **Allow Full Access** before the first typing test. Confirm the system keyboard cannot unlock Continue. Switch to Murmur and type a letter.
+5. Continue to **Confirm Full Access**. Confirm the field starts empty and Continue stays disabled until a second Murmur keystroke. Returning from Settings with Full Access off must block advancement. Enable it again and repeat the test.
+6. On **You’re ready**, verify all four checkmarks. Background the app and return. Repeat the Full Access test, then tap **Continue to Murmur** on the summary. Relaunch and confirm the main app opens.
+
+Pass: every page blocks Continue until its requirement is met, stale keyboard reports from an earlier launch cannot unlock a page, and completing onboarding requires all four requirements.
 
 ## 2. Keyboard typing
 
 With Murmur selected in a text field, type letters, delete, space, return, and
 shift. Switch letter, number, and symbol modes.
 
-Pass: each key inserts or deletes the expected character, and mode keys change
-the visible layout.
+With the keyboard visible, switch iOS between Light and Dark. Repeat after
+switching apps and returning from dictation. Check letter keys, numbers,
+modifiers, pressed keys, long-press accents, and the space bar.
+
+Pass: keys type correctly and change layouts. A dark tray has charcoal keycaps
+and light labels. A light tray has light keycaps and dark labels.
 
 ## 3. Fast typing
 
@@ -57,6 +72,9 @@ characters and no freeze.
 Exercise onboarding, microphone permission, Dictate / History / Settings,
 vocabulary, snippets, language, recording controls, history, theme, keyboard
 setup, and keyboard switching.
+
+Check that Settings starts with Models (Whisper Tiny on first launch), then
+Formatting, with Recording last. Choose another model and relaunch.
 
 Pass: each control opens and keeps the choice the user made. Recording needs a
 microphone; the simulator may not provide one.

@@ -87,6 +87,42 @@ final class KeyboardHistoryTests: XCTestCase {
         XCTAssertFalse(route.allowsAutomaticInsertion(session: "s", current: location(), review: false))
     }
 
+    func testKeyboardReloadRestoresOnlyTheSameSessionFieldAndCaret() throws {
+        let target = DictationDestination(sessionID: "s", origin: location("Private words", after: "!"))
+        let data = try JSONEncoder().encode(target)
+        let encoded = String(decoding: data, as: UTF8.self)
+        XCTAssertFalse(encoded.contains("Private words"))
+        XCTAssertFalse(encoded.contains(document.uuidString))
+
+        var restored = try JSONDecoder().decode(DictationDestination.self, from: data)
+        let same = location("Private words", after: "!")
+        XCTAssertFalse(restored.allowsAutomaticInsertion(session: "other", current: same, review: false))
+        XCTAssertTrue(restored.allowsAutomaticInsertion(session: "s", current: same, review: false))
+
+        let moved = location("Private words!", after: "")
+        XCTAssertFalse(restored.allowsAutomaticInsertion(session: "s", current: moved, review: false))
+        let invalidated = try JSONEncoder().encode(restored)
+        var reopened = try JSONDecoder().decode(DictationDestination.self, from: invalidated)
+        XCTAssertFalse(reopened.allowsAutomaticInsertion(session: "s", current: same, review: false))
+    }
+
+    func testEmptyFieldSurvivesNilAndEmptyProxyValuesOnReturn() throws {
+        let empty = KeyboardSuggestionContext(before: nil, after: nil, documentID: document)
+        let target = DictationDestination(sessionID: "s", origin: empty)
+        var restored = try JSONDecoder().decode(DictationDestination.self, from: JSONEncoder().encode(target))
+        XCTAssertTrue(restored.allowsAutomaticInsertion(session: "s", current: location("", selection: ""), review: false))
+        let differentField = KeyboardSuggestionContext(before: nil, after: nil, documentID: UUID())
+        XCTAssertFalse(restored.allowsAutomaticInsertion(session: "s", current: differentField, review: false))
+    }
+
+    func testMissingDocumentIDCannotAuthorizeInsertionIntoIdenticalFields() {
+        let empty = location("")
+        XCTAssertNil(empty.dictationLocation(missingDocumentID: document, hasText: false))
+        XCTAssertNil(location().dictationLocation(missingDocumentID: document, hasText: true))
+        XCTAssertNil(empty.dictationLocation(missingDocumentID: UUID(), hasText: true))
+        XCTAssertEqual(empty.dictationLocation(missingDocumentID: UUID(), hasText: false), empty)
+    }
+
     func testChangedOrLostContextRequiresManualInsertionEvenAfterReturning() {
         let otherField = KeyboardSuggestionContext(before: "Reply ", after: "", documentID: UUID())
         let changed: [KeyboardSuggestionContext?] = [

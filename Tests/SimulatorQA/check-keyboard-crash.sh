@@ -15,13 +15,11 @@ if [[ -z "$since" ]]; then
 fi
 
 report_dir="${HOME}/Library/Logs/DiagnosticReports"
-shopt -s nullglob
-reports=("$report_dir"/MurmurKeyboard-*.ips)
-shopt -u nullglob
-
 newest=""
 newest_mtime=0
-for report in "${reports[@]}"; do
+# macOS Bash 3.2 treats an empty array as unbound under set -u.
+for report in "$report_dir"/MurmurKeyboard-*.ips; do
+  [[ -f "$report" ]] || continue
   mtime="$(stat -f %m "$report")"
   if [[ "$mtime" -ge "$since" && "$mtime" -ge "$newest_mtime" ]]; then
     newest="$report"
