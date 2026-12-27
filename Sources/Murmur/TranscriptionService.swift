@@ -8,16 +8,12 @@ final class TranscriptionService: ObservableObject {
     @Published private(set) var modelState: ModelLoadState = .unloaded
     @Published private(set) var isTranscribing = false
     @Published private(set) var loadingProgress = ""
-    @Published private(set) var selectedEngine: TranscriptionEngine = .whisper
+    @Published private(set) var selectedEngine: TranscriptionEngine
     @Published private(set) var activeModelLabel: String?
     @Published private(set) var readinessStage: ModelReadinessStage = .unloaded
     @Published private(set) var downloadFraction: Double?
     @Published private(set) var cachedModelBytes: Int64 = 0
-    @Published var selectedModel: WhisperModel = {
-        if let raw = UserDefaults.standard.string(forKey: "selectedWhisperModel"),
-           let model = WhisperModel(rawValue: raw) { return model }
-        return .tiny
-    }() {
+    @Published var selectedModel: WhisperModel {
         didSet {
             guard selectedModel != oldValue else { return }
             UserDefaults.standard.set(selectedModel.rawValue, forKey: "selectedWhisperModel")
@@ -27,7 +23,7 @@ final class TranscriptionService: ObservableObject {
 
     private let runtime: any ModelRuntimeBackend
     private let readinessChanged: @MainActor (Bool, String?) -> Void
-    private var policy = ModelSchedulingPolicy(selection: ModelSelection(engine: .whisper, whisperModel: .tiny))
+    private var policy: ModelSchedulingPolicy<ModelSelection>
     private var activeSelection: ModelSelection?
     private var failedSelection: ModelSelection?
     private var loadTask: Task<Void, Never>?
@@ -39,8 +35,12 @@ final class TranscriptionService: ObservableObject {
     init(runtime: any ModelRuntimeBackend, readinessChanged: @escaping @MainActor (Bool, String?) -> Void = { _, _ in }) {
         self.runtime = runtime
         self.readinessChanged = readinessChanged
-        selectedEngine = TranscriptionEngine.persisted
-        policy.select(selection)
+        let engine = TranscriptionEngine.persisted
+        let model = UserDefaults.standard.string(forKey: "selectedWhisperModel")
+            .flatMap(WhisperModel.init(rawValue:)) ?? .tiny
+        selectedEngine = engine
+        selectedModel = model
+        policy = ModelSchedulingPolicy(selection: ModelSelection(engine: engine, whisperModel: model))
         Task { [weak self, runtime] in
             let bytes = await runtime.cachedBytes()
             self?.cachedModelBytes = bytes
@@ -381,15 +381,9 @@ enum TranscriptionEngine: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// The engine the user last picked, defaulting to Whisper so existing
-    /// installs keep the behaviour they already had.
     static var persisted: TranscriptionEngine {
-        guard let raw = UserDefaults.standard.string(forKey: storageKey),
-              let engine = TranscriptionEngine(rawValue: raw)
-        else {
-            return .whisper
-        }
-        return engine
+        UserDefaults.standard.string(forKey: storageKey)
+            .flatMap(TranscriptionEngine.init(rawValue:)) ?? .parakeet
     }
 
     func persist() {

@@ -7,17 +7,25 @@ import XCTest
 
 @MainActor
 final class TranscriptionServiceTests: XCTestCase {
-    func testFirstLaunchDefaultsToWhisperTinyAndRespectsSavedModel() {
+    func testFirstLaunchLoadsParakeetAndRespectsSavedWhisperChoice() async throws {
         let preferences = PreferencesSnapshot()
         defer { preferences.restore() }
         UserDefaults.standard.removeObject(forKey: TranscriptionEngine.storageKey)
         UserDefaults.standard.removeObject(forKey: "selectedWhisperModel")
-        let fresh = TranscriptionService(runtime: ControlledModelBackend())
-        XCTAssertEqual(fresh.selectedEngine, .whisper)
+        let backend = ControlledModelBackend()
+        let fresh = TranscriptionService(runtime: backend)
+        XCTAssertEqual(fresh.selectedEngine, .parakeet)
         XCTAssertEqual(fresh.selectedModel, .tiny)
+        let load = Task { await fresh.loadModel() }
+        try await waitUntil { await backend.loadCount == 1 }
+        await backend.finishLoad()
+        await load.value
+        XCTAssertEqual(fresh.activeModelLabel, "Parakeet")
 
+        TranscriptionEngine.whisper.persist()
         UserDefaults.standard.set(WhisperModel.base.rawValue, forKey: "selectedWhisperModel")
         let returning = TranscriptionService(runtime: ControlledModelBackend())
+        XCTAssertEqual(returning.selectedEngine, .whisper)
         XCTAssertEqual(returning.selectedModel, .base)
     }
 

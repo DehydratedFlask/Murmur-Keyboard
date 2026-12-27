@@ -52,7 +52,7 @@ Implementation is complete in source. No build, simulator launch, automated test
 - [ ] Use the sliders menu to choose a formatting style and preferred language, then restart both app and keyboard. Settings must agree.
 - [ ] Dictate in the selected language through local and configured cloud engines. Language support still depends on the chosen engine/provider/model.
 - [ ] Start from the keyboard. The swipe guide should appear once recording starts. Check that Pause, Resume, Finish, and Cancel still work. Starting a voice note inside Murmur should skip the guide.
-- [ ] Turn **Review before keyboard insertion** off. Swipe back to the original field, finish with the checkmark, and confirm the transcript inserts once without tapping Insert. Repeat with silence stop, an empty field, and a cursor in the middle of a sentence.
+- [ ] Turn **Review before inserting** off. Swipe back to the original field, finish with the checkmark, and confirm the transcript inserts once without tapping Insert. Repeat with silence stop, an empty field, and a cursor in the middle of a sentence.
 - [ ] Repeat after terminating only the keyboard extension during recording. Returning to the same document and cursor should still insert once. Move the cursor or switch to another field before delivery and confirm that insertion waits for a tap.
 - [ ] Turn it on. Finished text should stay in the review panel until you tap the checkmark to insert.
 - [ ] Choose **Edit** in that panel, save a correction in Murmur, return to the host app, and insert. The revised text should appear once.

@@ -3,7 +3,7 @@
 # Murmur 3.1.2
 
 **The voice keyboard that speaks *your* language.**
-On-device Whisper transcription, polished into the text you meant to write — never a verbatim dump of pauses and stutters.
+On-device transcription with Parakeet or Whisper, polished into the text you meant to write — never a verbatim dump of pauses and stutters.
 
 <img src="screenshots/screenshot-promax-main.png" alt="Murmur running on iPhone" width="320" />
 
@@ -46,7 +46,8 @@ dictation. No swipe typing and no second keyboard to learn.
 
 Murmur runs a guarded two-stage process:
 
-1. **Transcribe** — WhisperKit handles 16 kHz audio with VAD, silence
+1. **Transcribe** — Parakeet handles speech on device by default. The optional
+   WhisperKit engine handles 16 kHz audio with VAD, silence
    suppression, and personal-dictionary prompt tokens.
 2. **Polish** — on supported devices, Apple Foundation Models acts as a narrow
    formatter: punctuation and disfluency cleanup allowed; rewriting,
@@ -67,7 +68,7 @@ public — Murmur bundles nothing of it).
 iOS doesn't let third-party keyboards record audio directly, so Murmur uses a
 handoff:
 
-1. Install Murmur and open it once so the Whisper model downloads.
+1. Install Murmur and complete the speech model download during setup.
 2. Add Murmur in iOS Settings and turn on **Allow Full Access**. Return to setup and type a letter with Murmur on each of the two test pages.
 3. Tap **Start** on the Murmur keyboard.
 4. Once the swipe guide appears, swipe right along the bottom bar to return
@@ -93,7 +94,7 @@ moving it to the top. Deleting a message also removes it from keyboard History.
 
 ## Personal dictionary
 
-**Settings → Personal Dictionary**: add names, jargon, preferred
+**Settings → Vocabulary**: add names, jargon, preferred
 capitalization (`Siobhan` ← "shiv on"). Stored locally; entries bias
 WhisperKit, optional cloud providers, and the local cleanup model.
 
@@ -101,8 +102,9 @@ WhisperKit, optional cloud providers, and the local cleanup model.
 
 - Interrupted/failed recordings stay in **Saved recording** cards. Retry the same audio, keep it for later, export it, or discard it. Successful transcription removes recovery audio after history is saved.
 - Tap history to edit text, restore original recognition output or polished text, and save a confirmed spelling correction to Vocabulary. Older history remains readable; originals are available only for new dictations.
+- Parakeet is the default when no engine is saved. Choose Whisper or check download status in **Settings → On-device models**. Optional cloud transcription has its own page under **Settings → Cloud dictation**.
 - Pause/resume a recording and choose **Quick message**, **Thinking time**, or **Stop manually** in Settings. Live preview shows provisional recent speech using the existing local model.
-- Use the keyboard's formatting control, or the sliders menu, to change formatting style. The sliders menu also changes preferred dictation language. Enable **Review before keyboard insertion** to review or edit finished text before inserting it.
+- Open the keyboard’s sliders menu to change **Formatting style** or **Dictation language**. Enable **Review before inserting** to review or edit finished text before inserting it.
 - Add **Dictate to Clipboard**, **Capture a Voice Note**, or **Finish Dictation** in Shortcuts. Assign a capture shortcut to the Action Button; running it again during recording finishes the session. These shortcuts open Murmur and use its capture UI.
 - Verbatim preserves recognition output without filler cleanup, dictionary alias replacement, or snippet expansion.
 

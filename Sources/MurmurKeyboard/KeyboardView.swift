@@ -124,21 +124,7 @@ struct KeyboardView: View {
 
     // MARK: - Toolbar Row
 
-    /// Keep history, style, and dictation available, and keep a correction
-    /// visible. A suggestion uses the leftover width instead of forcing the
-    /// toolbar to drop it when the full word does not fit beside Automatic.
     private var toolbarRow: some View {
-        ViewThatFits(in: .horizontal) {
-            toolbarContents(compactStyle: viewModel.suggestions.isEmpty ? false : true)
-            toolbarContents(compactStyle: true)
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 4)
-        .frame(height: predictionRowHeight + 12)
-    }
-
-    private func toolbarContents(compactStyle: Bool) -> some View {
         HStack(spacing: 8) {
             dictationOptionsMenu
             Button(action: viewModel.openHistory) {
@@ -152,8 +138,6 @@ struct KeyboardView: View {
             .accessibilityLabel("Dictation history")
             .accessibilityHint("Shows your five most recent saved messages.")
 
-            formattingStyleControl(compact: compactStyle)
-
             if let suggestion = viewModel.suggestions.first {
                 suggestionChip(suggestion)
                     .transition(.opacity)
@@ -165,6 +149,10 @@ struct KeyboardView: View {
             dictationPill
                 .fixedSize()
         }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 4)
+        .frame(height: predictionRowHeight + 12)
     }
 
     // MARK: - Recent dictations
@@ -280,52 +268,6 @@ struct KeyboardView: View {
         }
         .accessibilityLabel("Dictation options")
         .accessibilityValue("\(SharedDefaults.formattingStyleTitle(viewModel.formattingStyle)), \(viewModel.dictationLanguage == "auto" ? "Automatic language" : SharedDefaults.languageNames[viewModel.dictationLanguage] ?? viewModel.dictationLanguage)")
-    }
-
-    /// Visible on the keyboard toolbar so the next dictation can change style
-    /// without opening Murmur. Writes the same App Group value Settings uses.
-    private func formattingStyleControl(compact: Bool) -> some View {
-        Menu {
-            ForEach(SharedDefaults.formattingStyleChoices, id: \.rawValue) { style in
-                Button {
-                    viewModel.setFormattingStyle(style.rawValue)
-                } label: {
-                    if style.rawValue == viewModel.formattingStyle {
-                        Label(style.title, systemImage: "checkmark")
-                    } else {
-                        Text(style.title)
-                    }
-                }
-            }
-        } label: {
-            HStack(spacing: 3) {
-                Text(compact
-                     ? SharedDefaults.formattingStyleCompactTitle(viewModel.formattingStyle)
-                     : SharedDefaults.formattingStyleTitle(viewModel.formattingStyle))
-                    .font(.system(size: 13, weight: .semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .bold))
-            }
-            .foregroundStyle(toolbarForeground)
-            .padding(.horizontal, 8)
-            .frame(minWidth: compact ? 52 : 72, maxWidth: compact ? 84 : 108, minHeight: 30)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(
-                        isDarkMode
-                            ? Color.white.opacity(0.10)
-                            : Color.black.opacity(0.06)
-                    )
-            )
-            .contentShape(Capsule(style: .continuous))
-        }
-        .disabled(!viewModel.hasFullAccess)
-        .opacity(viewModel.hasFullAccess ? 1 : 0.45)
-        .accessibilityLabel("Formatting style")
-        .accessibilityValue(SharedDefaults.formattingStyleTitle(viewModel.formattingStyle))
-        .accessibilityHint("Applies to the next dictation and stays in sync with Settings.")
     }
 
     /// The correction the keyboard would make, shown before it happens — the
