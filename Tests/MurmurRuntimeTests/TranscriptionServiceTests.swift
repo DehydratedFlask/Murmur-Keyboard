@@ -70,8 +70,17 @@ final class TranscriptionServiceTests: XCTestCase {
         service.endCapture()
         service.endCapture()
 
-        service.beginCapture(defaultEngine: .parakeet)
+        service.selectedModel = .base
         try await waitUntil { await backend.loadCount == 2 }
+        await backend.finishLoad()
+        try await waitUntil { service.activeModelLabel == "Whisper Base" }
+        XCTAssertNil(TranscriptionEngine.persisted)
+        let relaunched = TranscriptionService(runtime: ControlledModelBackend())
+        XCTAssertEqual(relaunched.selectedEngine, .parakeet)
+        XCTAssertEqual(relaunched.selectedModel, .base)
+
+        service.beginCapture(defaultEngine: .parakeet)
+        try await waitUntil { await backend.loadCount == 3 }
         await backend.finishLoad()
         try await waitUntil { service.modelState == .loaded }
         XCTAssertEqual(service.activeModelLabel, "Parakeet")

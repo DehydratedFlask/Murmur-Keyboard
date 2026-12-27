@@ -16,7 +16,7 @@ final class TranscriptionService: ObservableObject {
     @Published var selectedModel: WhisperModel {
         didSet {
             guard selectedModel != oldValue else { return }
-            UserDefaults.standard.set(selectedModel.rawValue, forKey: "selectedWhisperModel")
+            selectedModel.persist()
             selectionChanged()
         }
     }
@@ -330,8 +330,19 @@ enum WhisperModel: String, CaseIterable, Identifiable, Sendable {
     case tiny
     case base
 
+    private static let storageKey = "selectedWhisperModel"
+
     static var persisted: WhisperModel? {
-        UserDefaults.standard.string(forKey: "selectedWhisperModel").flatMap(WhisperModel.init(rawValue:))
+        UserDefaults.standard.string(forKey: storageKey).flatMap(WhisperModel.init(rawValue:))
+    }
+
+    func persist() {
+        // A size change on an automatic fallback must not look like a legacy
+        // Whisper preference on the next launch. Record the mode first.
+        if TranscriptionEngine.persisted == nil {
+            UserDefaults.standard.set(TranscriptionEngine.automaticMode, forKey: TranscriptionEngine.storageKey)
+        }
+        UserDefaults.standard.set(rawValue, forKey: Self.storageKey)
     }
 
     var id: String { rawValue }
@@ -378,6 +389,7 @@ enum TranscriptionEngine: String, CaseIterable, Identifiable, Sendable {
     case parakeet
 
     static let storageKey = "transcriptionEngine"
+    fileprivate static let automaticMode = "automatic"
 
     var id: String { rawValue }
 
@@ -396,9 +408,9 @@ enum TranscriptionEngine: String, CaseIterable, Identifiable, Sendable {
     }
 
     static var persisted: TranscriptionEngine? {
-        if let raw = UserDefaults.standard.string(forKey: storageKey),
-           let engine = TranscriptionEngine(rawValue: raw) {
-            return engine
+        if let raw = UserDefaults.standard.string(forKey: storageKey) {
+            if raw == automaticMode { return nil }
+            if let engine = TranscriptionEngine(rawValue: raw) { return engine }
         }
         // Older versions saved the Whisper variant without saving an engine.
         return WhisperModel.persisted == nil ? nil : .whisper
