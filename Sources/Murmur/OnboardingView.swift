@@ -72,9 +72,9 @@ struct OnboardingView: View {
                         .frame(maxWidth: .infinity)
                     }
                     .scrollDismissesKeyboard(.interactively)
-                    // A keyboard switch can resize the viewport after focus
-                    // moves. Keep the test field clear of the Continue button.
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in
+                    // Wait for the keyboard to settle so we don't fight
+                    // the user's drag during interactive dismissal.
+                    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
                         guard testFieldFocused else { return }
                         proxy.scrollTo(progress.currentStep, anchor: .center)
                     }
