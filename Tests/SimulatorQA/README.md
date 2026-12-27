@@ -42,9 +42,9 @@ Pass: cold start and relaunch both reach ready, with no blank or stuck screen.
 1. Delete the app and launch it fresh. Confirm onboarding opens at **Set Up Murmur** with Do Not Disturb or another system prompt absent.
 2. Press **Continue** on Welcome. Confirm the **Allow the microphone** page blocks Continue until access is granted (test the denied path and the Settings return path).
 3. Continue to **Prepare the speech model**. Confirm Continue stays disabled while unloaded or loading and unlocks only when the model is ready.
-4. Continue to **Add and test the keyboard**. Open iOS Settings, add Murmur, return, tap the test field, switch keyboards with the globe key, and type one letter with Murmur. Confirm **Waiting for the Murmur keyboard** changes to **Murmur keyboard detected**. Typing with the system keyboard or a hardware keyboard must not unlock the page.
-5. Continue to **Allow Full Access**. Confirm Continue is disabled until you turn on Allow Full Access in Settings, return, and type one more letter in the test field. Turning Full Access back off before continuing must lock the page again.
-6. Continue to **You're ready**, verify all four checkmarks, and tap **Continue to Murmur**. Re-launching after onboarding must open the main app, not onboarding.
+4. Continue to **Add and test the keyboard**. Add Murmur in Settings and enable **Allow Full Access** before the first typing test. Confirm the system keyboard cannot unlock Continue. Switch to Murmur and type a letter.
+5. Continue to **Confirm Full Access**. Confirm the field starts empty and Continue stays disabled until a second Murmur keystroke. Returning from Settings with Full Access off must block advancement. Enable it again and repeat the test.
+6. On **You’re ready**, verify all four checkmarks. Background the app and return. Repeat the Full Access test, then tap **Continue to Murmur** on the summary. Relaunch and confirm the main app opens.
 
 Pass: every page blocks Continue until its requirement is met, stale keyboard reports from an earlier launch cannot unlock a page, and completing onboarding requires all four requirements.
 

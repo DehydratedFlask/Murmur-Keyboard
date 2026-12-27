@@ -11,7 +11,7 @@ Implemented on `codex/murmur-responsive-dictation`. Existing work in progress wa
 - Models have one runtime owner. Duplicate loads join, selection changes apply automatically when idle, capture pins its model through final recognition, and superseded load completions cannot publish readiness. Final recognition takes priority over opportunistic preview.
 - Model status distinguishes cache checks, downloading, preparation, loading, ready and failure. Progress uses SDK download callbacks; cached storage is measured from files. Cached Whisper startup uses an explicit model/tokenizer folder.
 - New installations default to Whisper Tiny, cloud off, and preview off. Existing stored choices remain. No new recognition engine or third-party dependency was added; FluidAudio's minimum version now matches the already-resolved 0.18.3 API.
-- Onboarding is a required page-by-page walkthrough (Welcome, Microphone, Speech model, Add/test keyboard, Allow Full Access, Ready). Continue is disabled until each live requirement is satisfied; the old global keyboard flags are not treated as proof. A fresh per-attempt keyboard report confirms the keyboard only after Murmur itself inserts a typed character into the test field, and confirms Full Access only when that fresh typing report also reports Full Access.
+- Onboarding requires the microphone and speech model, then two separate Murmur typing tests. Enable Full Access before the first test so the keyboard can write its report to the App Group. Each page uses a new attempt ID and requires a matching field edit. The summary retains both results. Leaving the app clears the current typing attempt and requires a new Full Access check before finishing.
 
 ## Keyboard
 

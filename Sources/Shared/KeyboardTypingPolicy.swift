@@ -99,6 +99,14 @@ struct KeyboardSuggestionContext: Equatable {
 }
 
 extension KeyboardSuggestionContext {
+    /// The controller's fallback UUID is shared by every unidentified field.
+    /// It is useful for immediate typing, but cannot authorize delayed edits.
+    func dictationLocation(missingDocumentID: UUID, hasText: @autoclosure () -> Bool) -> Self? {
+        guard documentID != missingDocumentID else { return nil }
+        if before?.isEmpty != false && after?.isEmpty != false && hasText() { return nil }
+        return self
+    }
+
     /// Never use a word suffix alone to authorize destructive or delayed edits.
     func matchesCaret(_ current: Self?) -> Bool {
         selectedText == nil && self == current

@@ -5,9 +5,9 @@ import SwiftUI
 /// the queue UIKit uses for the reply.
 private func murmurLexiconHandler(for model: KeyboardViewModel) -> @Sendable (UILexicon) -> Void {
     { [weak model] lexicon in
-        let entries = lexicon.entries.prefix(KeyboardTypingPolicy.maximumVocabularyEntries)
-            .map { (input: $0.userInput, replacement: $0.documentText) }
         Task { @MainActor in
+            let entries = lexicon.entries.prefix(KeyboardTypingPolicy.maximumVocabularyEntries)
+                .map { (input: $0.userInput, replacement: $0.documentText) }
             model?.applyVocabulary(entries)
         }
     }
@@ -60,32 +60,17 @@ class KeyboardViewController: UIInputViewController {
 
     // MARK: - Lifecycle
 
-    /// Reports this keyboard's live setup state for the active onboarding
-    /// attempt. Only an attempt ID written by the app is reported, so an old
-    /// keyboard report can never unlock a new onboarding run.
-    ///
-    /// `attemptID` nil means this is a lifecycle report: it may update Full
-    /// Access but never creates typing proof on its own.
-    private func reportSetupState(typingAttemptID attemptID: String? = nil) {
-        guard let activeAttemptID = SharedDefaults.activeOnboardingAttemptID() else { return }
-        guard attemptID == nil || attemptID == activeAttemptID else { return }
-        let access = hasFullAccess
-        let existingReport = SharedDefaults.keyboardSetupReport()
-        let sameAttempt = existingReport?.attemptID == activeAttemptID
-        let previouslyTyped = sameAttempt && existingReport?.typed == true
-        let previouslyTypedWithFullAccess = sameAttempt
-            && existingReport?.typedWithFullAccess == true
-        // Switching Full Access off invalidates proof taken while it was on.
-        let typed = previouslyTyped || attemptID != nil
-        let typedWithFullAccess = attemptID != nil
-            ? access
-            : (previouslyTypedWithFullAccess && access)
+    /// A keyboard without Full Access cannot write to the App Group.
+    /// Lifecycle events must never refresh the timestamp of a previous key.
+    private func reportSetupState(typed: Bool = false) {
+        guard hasFullAccess, let attemptID = SharedDefaults.activeOnboardingAttemptID() else { return }
+        if !typed, SharedDefaults.keyboardSetupReport()?.attemptID == attemptID { return }
         SharedDefaults.setKeyboardSetupReport(
-            attemptID: activeAttemptID,
+            attemptID: attemptID,
             isActive: true,
-            hasFullAccess: access,
+            hasFullAccess: true,
             typed: typed,
-            typedWithFullAccess: typedWithFullAccess
+            typedWithFullAccess: typed
         )
         DarwinNotificationCenter.post(.keyboardSetupChanged)
     }
@@ -103,10 +88,6 @@ class KeyboardViewController: UIInputViewController {
         viewModel.autoCapitalize()
         viewModel.refreshTextTraits()
         viewModel.refreshSharedState()
-
-        SharedDefaults.setKeyboardActive(true)
-        SharedDefaults.setFullAccessGranted(hasFullAccess)
-        reportSetupState()
 
         let keyboardView = KeyboardView(viewModel: viewModel)
         let hosting = UIHostingController(rootView: keyboardView)
@@ -148,8 +129,11 @@ class KeyboardViewController: UIInputViewController {
         super.viewWillAppear(animated)
         viewModel.textDocumentProxy = textDocumentProxy
         viewModel.hasFullAccess = hasFullAccess
-        SharedDefaults.setFullAccessGranted(hasFullAccess)
-        reportSetupState()
+        if hasFullAccess {
+            SharedDefaults.setKeyboardActive(true)
+            SharedDefaults.setFullAccessGranted(true)
+            reportSetupState()
+        }
         viewModel.showGlobeKey = needsInputModeSwitchKey
         viewModel.invalidateTypingContext()
         lastTraitRefresh = nil
@@ -204,14 +188,8 @@ class KeyboardViewController: UIInputViewController {
 
     /// Refresh suggestions after the keyboard edits the document. Some hosts
     /// do not send `textDidChange` for the extension's own insert or delete.
-    /// Records onboarding proof only when a letter or number was inserted;
-    /// delete, space, and return never satisfy the keyboard step.
-    func keyboardDidEditDocument(insertedText: String? = nil) {
-        if let attemptID = SharedDefaults.activeOnboardingAttemptID(),
-           let insertedText,
-           insertedText.contains(where: { $0.isLetter || $0.isNumber }) {
-            reportSetupState(typingAttemptID: attemptID)
-        }
+    func keyboardDidEditDocument(typedKey: Bool = false) {
+        if typedKey { reportSetupState(typed: true) }
         scheduleTextChange()
     }
 
@@ -651,13 +629,15 @@ final class KeyboardViewModel: ObservableObject {
         }
     }
 
-    private func insertIntoProxy(_ text: String, proxy: UITextDocumentProxy? = nil) {
+    private func insertIntoProxy(_ text: String, proxy: UITextDocumentProxy? = nil, fromKey: Bool = false) {
+        guard let target = proxy ?? textDocumentProxy else { return }
         invalidateSuggestions()
         KeyboardPerformance.measure("ProxyInsert") {
-            (proxy ?? textDocumentProxy)?.insertText(text)
+            target.insertText(text)
         }
-        (inputViewController as? KeyboardViewController)?
-            .keyboardDidEditDocument(insertedText: text)
+        // Inserting history, a suggestion or dictated text is not a key press.
+        let typedKey = fromKey && text.contains { $0.isLetter || $0.isNumber }
+        (inputViewController as? KeyboardViewController)?.keyboardDidEditDocument(typedKey: typedKey)
     }
 
     private func deleteFromProxy(_ proxy: UITextDocumentProxy? = nil) {
@@ -665,8 +645,7 @@ final class KeyboardViewModel: ObservableObject {
         KeyboardPerformance.measure("ProxyDelete") {
             (proxy ?? textDocumentProxy)?.deleteBackward()
         }
-        (inputViewController as? KeyboardViewController)?
-            .keyboardDidEditDocument(insertedText: nil)
+        (inputViewController as? KeyboardViewController)?.keyboardDidEditDocument()
     }
 
     // MARK: - Text Input
@@ -681,7 +660,7 @@ final class KeyboardViewModel: ObservableObject {
             (isUppercase || autocapitalizationType == .allCharacters)
                 ? text.uppercased()
                 : text.lowercased()
-        insertIntoProxy(textToInsert)
+        insertIntoProxy(textToInsert, fromKey: true)
         lastSpace = nil
         lastCorrection = nil
 
@@ -702,7 +681,7 @@ final class KeyboardViewModel: ObservableObject {
             // becomes "Hello,".
             removeSpaceBeforePunctuation(in: snapshot)
         }
-        insertIntoProxy(character)
+        insertIntoProxy(character, fromKey: true)
         lastCorrection = nil
         lastSpace = nil
         lastPressContext = nil
@@ -740,7 +719,7 @@ final class KeyboardViewModel: ObservableObject {
             : isUppercase
         retractedPress = nil
         let resolved = uppercase ? character.uppercased() : character.lowercased()
-        insertIntoProxy(resolved)
+        insertIntoProxy(resolved, fromKey: true)
         lastSpace = nil
         lastPressContext = nil
         lastPressCommit = textDocumentProxy.map {
@@ -941,11 +920,7 @@ final class KeyboardViewModel: ObservableObject {
 
     private func dictationLocation(_ snapshot: KeyboardSuggestionContext?) -> KeyboardSuggestionContext? {
         guard let snapshot, let proxy = textDocumentProxy else { return nil }
-        // Do not mistake a host withholding all context for an empty field.
-        if snapshot.before?.isEmpty != false && snapshot.after?.isEmpty != false && proxy.hasText {
-            return nil
-        }
-        return snapshot
+        return snapshot.dictationLocation(missingDocumentID: missingDocumentID, hasText: proxy.hasText)
     }
 
     private func invalidateDestination() {

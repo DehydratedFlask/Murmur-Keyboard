@@ -68,7 +68,7 @@ iOS doesn't let third-party keyboards record audio directly, so Murmur uses a
 handoff:
 
 1. Install Murmur and open it once so the Whisper model downloads.
-2. In iOS Settings, enable the keyboard + Full Access (for app↔extension exchange).
+2. Add Murmur in iOS Settings and turn on **Allow Full Access**. Return to setup and type a letter with Murmur on each of the two test pages.
 3. Tap **Start** on the Murmur keyboard.
 4. Once the swipe guide appears, swipe right along the bottom bar to return
    to your app. Murmur keeps listening in the background.

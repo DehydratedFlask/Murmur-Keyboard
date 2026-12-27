@@ -34,6 +34,41 @@ final class OnboardingProgressTests: XCTestCase {
         XCTAssertTrue(progress.allRequirementsMet)
     }
 
+    func testEachPageRequiresItsOwnFullAccessKeystrokeAndReadyKeepsBoth() {
+        let start = Date(timeIntervalSince1970: 1_000)
+        func verification(_ id: String, access: Bool = true, offset: TimeInterval = 1) -> OnboardingKeyboardVerification {
+            let report = OnboardingKeyboardReport(
+                attemptID: id, isActive: true, hasFullAccess: access, typed: true,
+                typedWithFullAccess: access, timestamp: start.addingTimeInterval(offset)
+            )
+            return OnboardingKeyboardVerification(
+                report: report, activeAttemptID: "current", attemptStartedAt: start.addingTimeInterval(-10),
+                pageEnteredAt: start, lastTestFieldChange: start.addingTimeInterval(1)
+            )
+        }
+
+        var progress = OnboardingProgress(currentStep: .keyboard, microphoneAllowed: true, modelReady: true)
+        progress.applyKeyboardVerification(verification("current", access: false))
+        XCTAssertFalse(progress.advance())
+        progress.applyKeyboardVerification(verification("current"))
+        XCTAssertTrue(progress.advance())
+        XCTAssertFalse(progress.canContinue)
+        progress.applyKeyboardVerification(verification("previous"))
+        XCTAssertFalse(progress.advance())
+        progress.applyKeyboardVerification(verification("current", offset: -1))
+        XCTAssertFalse(progress.advance())
+        progress.applyKeyboardVerification(verification("current"))
+        XCTAssertTrue(progress.advance())
+        XCTAssertEqual(progress.currentStep, .ready)
+        progress.applyKeyboardVerification(verification("expired"))
+        XCTAssertTrue(progress.allRequirementsMet)
+        XCTAssertTrue(progress.goBack())
+        XCTAssertFalse(progress.canContinue)
+        XCTAssertTrue(progress.keyboardVerified)
+        XCTAssertTrue(progress.goBack())
+        XCTAssertFalse(progress.keyboardVerified)
+    }
+
     func testFullAccessRequiresKeyboardVerificationToo() {
         let progress = OnboardingProgress(
             currentStep: .fullAccess,

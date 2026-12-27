@@ -115,6 +115,14 @@ final class KeyboardHistoryTests: XCTestCase {
         XCTAssertFalse(restored.allowsAutomaticInsertion(session: "s", current: differentField, review: false))
     }
 
+    func testMissingDocumentIDCannotAuthorizeInsertionIntoIdenticalFields() {
+        let empty = location("")
+        XCTAssertNil(empty.dictationLocation(missingDocumentID: document, hasText: false))
+        XCTAssertNil(location().dictationLocation(missingDocumentID: document, hasText: true))
+        XCTAssertNil(empty.dictationLocation(missingDocumentID: UUID(), hasText: true))
+        XCTAssertEqual(empty.dictationLocation(missingDocumentID: UUID(), hasText: false), empty)
+    }
+
     func testChangedOrLostContextRequiresManualInsertionEvenAfterReturning() {
         let otherField = KeyboardSuggestionContext(before: "Reply ", after: "", documentID: UUID())
         let changed: [KeyboardSuggestionContext?] = [

@@ -3,12 +3,12 @@ import UIKit
 
 private let onboardingAccent = Color(red: 0.39, green: 0.28, blue: 0.95)
 
-/// Required, page-by-page baby walkthrough:
+/// Required setup sequence:
 /// 1. Welcome
 /// 2. Microphone access (mandatory)
 /// 3. Speech model readiness (mandatory)
-/// 4. Add Murmur in Settings, switch to it in the test field, and type (mandatory)
-/// 5. Allow Full Access in Settings, return, and type again (mandatory)
+/// 4. Add Murmur, enable Full Access, and type in the first test field
+/// 5. Confirm Full Access with a second typing test
 /// 6. Ready summary (only reachable once every requirement is satisfied)
 struct OnboardingView: View {
     @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
@@ -35,13 +35,13 @@ struct OnboardingView: View {
     @State private var attemptStartedAt: Date?
     @State private var lastTestFieldChange: Date?
     @State private var keyboardChecklist: KeyboardChecklistObservation?
-    @State private var stepEnteredAt = Date()
     /// Non-nil when OnboardingView is embedded outside the SwiftUI app shell
     /// (for example a UIKit test host), so its Continue button can still
     /// advance. The normal app binding is the shared AppStorage key.
     @State private var localCompletionOverride: Bool?
     @State private var isRequestingPermission = false
     @State private var keyboardTestText = ""
+    @FocusState private var testFieldFocused: Bool
     @State private var settingsError: String?
     @State private var setupObserverInstalled = false
     @State private var onboardingTask: Task<Void, Never>?
@@ -92,19 +92,32 @@ struct OnboardingView: View {
         .onAppear(perform: beginOnboarding)
         .onChange(of: keyboardTestText) { oldText, newText in
             guard (progress.currentStep == .keyboard || progress.currentStep == .fullAccess),
-                  newText != oldText else { return }
+                  newText.count > oldText.count,
+                  newText.contains(where: { $0.isLetter || $0.isNumber }) else { return }
             lastTestFieldChange = Date()
             refreshSetupStatus()
         }
         .onDisappear {
+            endKeyboardTest()
             stopObservingSetup()
             onboardingTask?.cancel()
             onboardingTask = nil
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { refreshSetupStatus() }
+            if phase == .background {
+                // Settings may revoke Full Access without another keyboard write.
+                if progress.currentStep == .ready { _ = progress.goBack() }
+                if progress.currentStep == .keyboard || progress.currentStep == .fullAccess {
+                    progress.resetKeyboardTest()
+                    endKeyboardTest()
+                }
+            } else if phase == .active {
+                if attemptID == nil { handleStepChange(progress.currentStep) }
+                refreshSetupStatus()
+            }
         }
         .onChange(of: recorder.hasPermission) { _, _ in refreshSetupStatus() }
+        .onChange(of: transcription.cachedModelBytes) { _, _ in refreshModelIfCached() }
         .onChange(of: transcription.modelState) { _, _ in refreshSetupStatus() }
         .onChange(of: progress.currentStep) { _, step in
             handleStepChange(step)
@@ -135,7 +148,7 @@ struct OnboardingView: View {
         case .microphone: return "Step 2 of 6: Microphone access"
         case .model: return "Step 3 of 6: Speech model"
         case .keyboard: return "Step 4 of 6: Add and test keyboard"
-        case .fullAccess: return "Step 5 of 6: Allow Full Access"
+        case .fullAccess: return "Step 5 of 6: Confirm Full Access"
         case .ready: return "Step 6 of 6: Ready"
         }
     }
@@ -154,7 +167,7 @@ struct OnboardingView: View {
 
     private var footer: some View {
         VStack(spacing: 10) {
-            if let reason = progress.blockingReason {
+            if !testFieldFocused, let reason = progress.blockingReason {
                 Text(reason)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -193,14 +206,14 @@ struct OnboardingView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
 
-            Text("I’ll walk you through every required step one page at a time. Each step must be completed before you can continue to the next one.")
+            Text("Set up the microphone and offline speech model, then test the Murmur keyboard.")
                 .foregroundStyle(.secondary)
 
             VStack(alignment: .leading, spacing: 12) {
                 requirementRow("Microphone access", systemImage: "mic.fill")
                 requirementRow("Offline speech model", systemImage: "arrow.down.circle.fill")
-                requirementRow("Add and test the Murmur keyboard", systemImage: "keyboard.fill")
-                requirementRow("Allow Full Access", systemImage: "lock.open.fill")
+                requirementRow("Add Murmur and allow Full Access", systemImage: "keyboard.fill")
+                requirementRow("Confirm Full Access by typing", systemImage: "lock.open.fill")
             }
             .padding(16)
             .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -299,14 +312,15 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 18) {
             pageHeader(
                 title: "Add and test the keyboard",
-                subtitle: "Add Murmur in iOS Settings, then switch to it in the test field below and type one letter.",
+                subtitle: "Turn on Full Access before typing. Murmur needs it to share dictation and recent messages with the keyboard.",
                 systemImage: "keyboard.fill"
             )
 
             instructionList([
                 "Open Settings → General → Keyboard → Keyboards → Add New Keyboard.",
-                "Choose Murmur.",
-                "Tap the test field below, then touch and hold the globe key to choose Murmur.",
+                "Add Murmur, then tap Murmur in the Keyboards list.",
+                "Turn on Allow Full Access and tap Allow.",
+                "Return here, tap the test field, then hold the globe key to choose Murmur.",
                 "Type one letter with the Murmur keyboard.",
             ])
 
@@ -333,7 +347,7 @@ struct OnboardingView: View {
                     : "Waiting for the Murmur keyboard",
                 detail: progress.keyboardDetected
                     ? "You typed with Murmur in the test field."
-                    : "Typing with the system keyboard does not count. Switch to Murmur, then type a letter."
+                    : "Check that Full Access is on and type with Murmur, using the globe key to switch keyboards."
             )
 
             if let keyboardChecklist {
@@ -344,28 +358,16 @@ struct OnboardingView: View {
                 .buttonStyle(.bordered)
                 .frame(minHeight: 44)
                 .accessibilityIdentifier("onboarding-check-again")
-
-            Text("Tap this field, switch keyboards with the globe key, and type a letter with Murmur. Murmur is listening for its keyboard's live report while you are on this page.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
         }
     }
 
     private var fullAccessPage: some View {
         VStack(alignment: .leading, spacing: 18) {
             pageHeader(
-                title: "Allow Full Access",
-                subtitle: "Murmur needs Full Access to exchange dictation and recent saved messages between the keyboard and the app.",
+                title: "Confirm Full Access",
+                subtitle: "Type one more letter with the Murmur keyboard below. This checks that Full Access is still on.",
                 systemImage: "lock.open.fill"
             )
-
-            instructionList([
-                "Open Settings → General → Keyboard → Keyboards → Murmur.",
-                "Turn on Allow Full Access.",
-                "Return to Murmur.",
-                "Tap the test field below and type one more letter with the Murmur keyboard.",
-                "Murmur confirms Full Access only after the current keyboard session reports it while typing.",
-            ])
 
             Button("Open iOS Settings", action: openSettings)
                 .buttonStyle(.bordered)
@@ -379,7 +381,7 @@ struct OnboardingView: View {
             }
 
             testField(
-                placeholder: "Return here and type a letter to confirm Full Access"
+                placeholder: "Type one more letter with Murmur"
             )
             .id("full-access-test-field")
 
@@ -390,7 +392,7 @@ struct OnboardingView: View {
                     : "Waiting for Full Access",
                 detail: progress.fullAccessGranted
                     ? "Murmur reported Full Access after you typed in the test field."
-                    : "Turn on Allow Full Access, come back to Murmur, and type in the test field. This step is required."
+                    : "If this check stalls, check Allow Full Access in Settings → General → Keyboard → Keyboards → Murmur."
             )
 
             if let keyboardChecklist {
@@ -466,6 +468,7 @@ struct OnboardingView: View {
 
     private func testField(placeholder: String) -> some View {
         TextField(placeholder, text: $keyboardTestText, axis: .vertical)
+            .focused($testFieldFocused)
             .textFieldStyle(.roundedBorder)
             .lineLimit(2...4)
             .accessibilityLabel("Keyboard test field")
@@ -527,23 +530,15 @@ struct OnboardingView: View {
     // MARK: - State
 
     private func beginOnboarding() {
-        recorder.checkPermission()
-        // Every launch of onboarding starts a new attempt. Reports and typed
-        // proof from an earlier launch can never unlock a page.
-        let newAttemptID = SharedDefaults.startOnboardingSetupAttempt()
-        attemptID = newAttemptID
-        attemptStartedAt = Date()
-        lastTestFieldChange = nil
-        keyboardChecklist = KeyboardChecklistObservation(startedAt: attemptStartedAt ?? Date())
+        handleStepChange(progress.currentStep)
         refreshSetupStatus()
         startObservingSetupIfNeeded()
         refreshModelIfCached()
     }
 
     private func refreshModelIfCached() {
-        guard transcription.modelState != .loaded,
+        guard transcription.modelState == .unloaded, !isRequestingPermission,
               transcription.cachedModelBytes > 0 else { return }
-        onboardingTask?.cancel()
         onboardingTask = Task {
             await transcription.loadModel()
             refreshSetupStatus()
@@ -555,16 +550,16 @@ struct OnboardingView: View {
         progress.microphoneAllowed = recorder.hasPermission
         progress.modelReady = transcription.modelState == .loaded
 
+        guard let attemptID, let attemptStartedAt else { return }
         let report = SharedDefaults.keyboardSetupReport()
         let verification = OnboardingKeyboardVerification(
             report: report,
             activeAttemptID: attemptID,
             attemptStartedAt: attemptStartedAt,
-            pageEnteredAt: stepEnteredAt,
+            pageEnteredAt: attemptStartedAt,
             lastTestFieldChange: lastTestFieldChange
         )
-        progress.keyboardVerified = verification.keyboardVerified
-        progress.fullAccessVerified = verification.fullAccessVerified
+        progress.applyKeyboardVerification(verification)
         keyboardChecklist?.refresh(
             report: report,
             attemptID: attemptID,
@@ -589,12 +584,24 @@ struct OnboardingView: View {
     }
 
     private func handleStepChange(_ step: OnboardingProgress.Step) {
-        stepEnteredAt = Date()
-        if step == .keyboard || step == .fullAccess {
-            keyboardTestText = ""
-            lastTestFieldChange = nil
-            refreshSetupStatus()
-        }
+        endKeyboardTest()
+        if step == .model { refreshModelIfCached() }
+        guard scenePhase == .active, step == .keyboard || step == .fullAccess else { return }
+        progress.resetKeyboardTest()
+        let start = Date()
+        attemptStartedAt = start
+        keyboardChecklist = KeyboardChecklistObservation(startedAt: start)
+        attemptID = SharedDefaults.startOnboardingSetupAttempt()
+        refreshSetupStatus()
+    }
+
+    private func endKeyboardTest() {
+        SharedDefaults.endOnboardingSetupAttempt()
+        attemptID = nil
+        attemptStartedAt = nil
+        keyboardChecklist = nil
+        lastTestFieldChange = nil
+        keyboardTestText = ""
     }
 
     // MARK: - Actions
@@ -621,16 +628,9 @@ struct OnboardingView: View {
         case .ready:
             completeOnboarding()
         default:
-            moveToNextStep()
-        }
-    }
-
-    private func moveToNextStep() {
-        // Always re-verify live state immediately before unlocking the next page.
-        refreshSetupStatus()
-        guard progress.canContinue else { return }
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
-            _ = progress.advance()
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                _ = progress.advance()
+            }
         }
     }
 
@@ -645,10 +645,7 @@ struct OnboardingView: View {
     private func completeOnboarding() {
         refreshSetupStatus()
         guard progress.allRequirementsMet else { return }
-        SharedDefaults.endOnboardingSetupAttempt()
-        attemptID = nil
-        attemptStartedAt = nil
-        keyboardChecklist = nil
+        endKeyboardTest()
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
             completionBinding.wrappedValue = true
         }

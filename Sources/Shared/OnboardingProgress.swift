@@ -42,9 +42,9 @@ struct OnboardingKeyboardVerification: Equatable, Sendable {
         guard let activeAttemptID,
               let report,
               report.attemptID == activeAttemptID,
-              report.timestamp >= (attemptStartedAt ?? .distantPast),
+              let attemptStartedAt, report.timestamp >= attemptStartedAt,
               report.confirmsKeyboardInput,
-              let pageEnteredAt,
+              let pageEnteredAt, report.timestamp >= pageEnteredAt,
               let lastTestFieldChange,
               lastTestFieldChange >= pageEnteredAt,
               abs(lastTestFieldChange.timeIntervalSince(report.timestamp)) <= fieldTypingWindow else {
@@ -130,6 +130,25 @@ struct OnboardingProgress: Equatable, Sendable {
         let isSatisfied: Bool
     }
 
+    /// A page's proof cannot satisfy the next test. The Ready summary has
+    /// no input field of its own and keeps both completed results.
+    mutating func applyKeyboardVerification(_ verification: OnboardingKeyboardVerification) {
+        switch currentStep {
+        case .keyboard:
+            keyboardVerified = verification.fullAccessVerified
+            fullAccessVerified = false
+        case .fullAccess:
+            fullAccessVerified = verification.fullAccessVerified
+        default:
+            break
+        }
+    }
+
+    mutating func resetKeyboardTest() {
+        if currentStep == .keyboard { keyboardVerified = false }
+        fullAccessVerified = false
+    }
+
     var canContinue: Bool {
         switch currentStep {
         case .welcome:
@@ -161,12 +180,12 @@ struct OnboardingProgress: Equatable, Sendable {
         case .model:
             return "Wait for the speech model to finish preparing."
         case .keyboard:
-            return "Add Murmur, switch to it in the test field, and type a letter."
+            return "Enable Full Access, then type a letter with Murmur."
         case .fullAccess:
             if !keyboardVerified {
                 return "Switch to the Murmur keyboard and type one letter in the test field first."
             }
-            return "Turn on Allow Full Access for Murmur, then type a letter again in the test field."
+            return "Type one more letter with Murmur to confirm Full Access."
         }
     }
 
@@ -179,6 +198,7 @@ struct OnboardingProgress: Equatable, Sendable {
             return false
         }
         currentStep = next
+        if next == .keyboard || next == .fullAccess { resetKeyboardTest() }
         return true
     }
 
@@ -187,6 +207,7 @@ struct OnboardingProgress: Equatable, Sendable {
             return false
         }
         currentStep = previous
+        if previous == .keyboard || previous == .fullAccess { resetKeyboardTest() }
         return true
     }
 }
