@@ -294,15 +294,24 @@ final class ICloudSync: ObservableObject {
                                              name: { (item: Snippet) in Self.snippetName(item.trigger) },
                                              editedAt: { _ in 0 })
                 } else {
-                    merged = mergeCollection(local: local, base: previous, remote: remote, limit: nil,
-                                             name: { (item: PersonalDictionaryEntry) in Self.dictionaryName(item.phrase) },
-                                             editedAt: { $0.editedAt.timeIntervalSince1970 })
+                    merged = fitDictionary(mergeCollection(
+                        local: local, base: previous, remote: remote, limit: nil,
+                        name: { (item: PersonalDictionaryEntry) in Self.dictionaryName(item.phrase) },
+                        editedAt: { $0.editedAt.timeIntervalSince1970 }
+                    ))
                 }
                 guard preference.isValid(merged.value) else {
                     plan.oversized = true
                     continue
                 }
-                if merged == remote || store(merged) { restore(merged) }
+                if preference.id == "personalDictionary" {
+                    // Apply the merged dictionary even when the upload cannot fit,
+                    // so a size trim does not leave this device on the old list.
+                    if merged != remote { _ = store(merged) }
+                    restore(merged)
+                } else if merged == remote || store(merged) {
+                    restore(merged)
+                }
                 continue
             }
 
@@ -440,6 +449,54 @@ final class ICloudSync: ObservableObject {
         }
         return Record(value: SyncedPreferences.encode(items), modifiedAt: max(latest, versions.values.max() ?? 0),
                       entryVersions: versions)
+    }
+
+    /// Drop only enough dictionary entries for the merged value to fit iCloud.
+    /// Every device uses the same POSIX fold, so the trim does not depend on
+    /// the current locale. Older hidden spellings go before newer visible words.
+    private func fitDictionary(_ record: Record) -> Record {
+        guard var items = try? JSONDecoder().decode([PersonalDictionaryEntry].self, from: record.value) else {
+            return record
+        }
+        var versions = record.entryVersions ?? [:]
+        let changedAt = max(now().timeIntervalSince1970, record.modifiedAt.nextUp)
+        var trimmed = false
+        while SyncedPreferences.encode(items).count > Self.maximumValueBytes, let drop = items.min(by: { left, right in
+            dictionaryTrimRank(left, in: items, versions: versions) < dictionaryTrimRank(right, in: items, versions: versions)
+        }) {
+            items.removeAll { $0.id == drop.id }
+            versions[drop.id] = changedAt
+            trimmed = true
+        }
+        guard trimmed else { return record }
+        return Record(
+            value: SyncedPreferences.encode(items),
+            modifiedAt: max(record.modifiedAt, versions.values.max() ?? 0),
+            entryVersions: versions
+        )
+    }
+
+    /// Lower rank is dropped first: hidden spellings, then older versions, then ID.
+    private func dictionaryTrimRank(
+        _ entry: PersonalDictionaryEntry,
+        in items: [PersonalDictionaryEntry],
+        versions: [UUID: TimeInterval]
+    ) -> (Int, TimeInterval, String) {
+        let key = Self.dictionaryFold(entry.phrase)
+        let visible = items
+            .filter { Self.dictionaryFold($0.phrase) == key }
+            .max {
+                (versions[$0.id] ?? 0, $0.id.uuidString) < (versions[$1.id] ?? 0, $1.id.uuidString)
+            }
+        let hidden = visible?.id == entry.id ? 1 : 0
+        return (hidden, versions[entry.id] ?? 0, entry.id.uuidString)
+    }
+
+    private static func dictionaryFold(_ phrase: String) -> String {
+        phrase.folding(
+            options: [.caseInsensitive, .diacriticInsensitive],
+            locale: Locale(identifier: "en_US_POSIX")
+        )
     }
 
     // MARK: - API keys
