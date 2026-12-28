@@ -997,7 +997,10 @@ enum TranscriptCleanupService {
         let sourceWords = Set(input)
         let introducedTerms = dictionary.filter { entry in
             entry.isEnabled && containsPhrase(entry.phrase, in: candidate) && !containsPhrase(entry.phrase, in: source)
-        }.map { normalizedWords(in: expandContractions($0.phrase)) }
+        }.map { entry in
+            (term: normalizedWords(in: expandContractions(entry.phrase)),
+             spellings: ([entry.phrase] + entry.spokenAliases).map { normalizedWords(in: expandContractions($0)).joined() })
+        }
         func isAnchor(_ word: String) -> Bool { outputWords.contains(word) && !disposableWords.contains(word) }
         var missing: [String] = []
         var start = 0
@@ -1026,8 +1029,10 @@ enum TranscriptCleanupService {
                     }
                     let gap = Array(output[lower..<upper])
                     if gap.contains(where: { forms.contains($0) && !sourceWords.contains($0) }) { return true }
-                    return introducedTerms.contains { term in
-                        guard !term.isEmpty, gap.count >= term.count else { return false }
+                    return introducedTerms.contains { term, spellings in
+                        guard !term.isEmpty, gap.count >= term.count,
+                              spellings.contains(where: { spelling in forms.contains { resembles($0, spelling) } })
+                        else { return false }
                         let rest = gap.filter { !disposableWords.contains($0) && !term.contains($0) }
                         return rest.isEmpty && (0...(gap.count - term.count)).contains { Array(gap[$0..<($0 + term.count)]) == term }
                     }
@@ -1038,16 +1043,30 @@ enum TranscriptCleanupService {
         }
 
         // An added negation reverses what the speaker said.
-        var sourceNegations = negationSites(in: input)
-        for site in negationSites(in: output) {
-            func shared(_ other: (word: String, context: Set<String>)) -> Int {
-                guard other.word == site.word else { return 0 }
-                if other.context.isEmpty || site.context.isEmpty { return 1 }
-                return other.context.intersection(site.context).count
+        // A repeated negation in the source may be kept or collapsed.
+        let sourceNegations = negationSites(in: input, keepsRepeats: true)
+        let outputNegations = negationSites(in: output, keepsRepeats: false)
+        func shared(_ site: Int, _ other: Int) -> Int {
+            let a = outputNegations[site], b = sourceNegations[other]
+            guard a.word == b.word else { return 0 }
+            if a.context.isEmpty || b.context.isEmpty { return 1 }
+            return a.context.intersection(b.context).count
+        }
+        var owners = [Int?](repeating: nil, count: sourceNegations.count)
+        func claim(_ site: Int, _ visited: inout Set<Int>) -> Bool {
+            let options = sourceNegations.indices.filter { shared(site, $0) > 0 }
+                .sorted { shared(site, $0) > shared(site, $1) }
+            for option in options where visited.insert(option).inserted {
+                if owners[option].map({ claim($0, &visited) }) ?? true {
+                    owners[option] = site
+                    return true
+                }
             }
-            guard let match = sourceNegations.indices.max(by: { shared(sourceNegations[$0]) < shared(sourceNegations[$1]) }),
-                  shared(sourceNegations[match]) > 0 else { return false }
-            sourceNegations.remove(at: match)
+            return false
+        }
+        for site in outputNegations.indices {
+            var visited = Set<Int>()
+            guard claim(site, &visited) else { return false }
         }
         let vocabularyWords = Set(
             dictionary
@@ -1098,8 +1117,28 @@ enum TranscriptCleanupService {
         return overlap >= 0.6
     }
 
+    /// Whether two joined spellings are close enough to be the same term.
+    private static func resembles(_ heard: String, _ spelling: String) -> Bool {
+        let a = Array(heard), b = Array(spelling)
+        let longest = max(a.count, b.count)
+        guard !a.isEmpty, !b.isEmpty, longest <= 80 else { return false }
+        let limit = longest * 2 / 5
+        guard abs(a.count - b.count) <= limit else { return false }
+        var row = Array(0...b.count)
+        for i in 1...a.count {
+            var diagonal = row[0]
+            row[0] = i
+            for j in 1...b.count {
+                let above = row[j]
+                row[j] = min(above + 1, row[j - 1] + 1, diagonal + (a[i - 1] == b[j - 1] ? 0 : 1))
+                diagonal = above
+            }
+        }
+        return row[b.count] <= limit
+    }
+
     /// Finds each negation and the words around it, ignoring self-corrections and stutters.
-    private static func negationSites(in words: [String]) -> [(word: String, context: Set<String>)] {
+    private static func negationSites(in words: [String], keepsRepeats: Bool) -> [(word: String, context: Set<String>)] {
         let negations: Set<String> = ["no", "not", "never", "without"]
         var sites: [(word: String, context: Set<String>)] = []
         for (index, word) in words.enumerated() where negations.contains(word) {
@@ -1113,7 +1152,7 @@ enum TranscriptCleanupService {
                         && words[(begin - length)..<begin].elementsEqual(words[begin..<(begin + length)])
                 }
             }
-            if stutter { continue }
+            if stutter, !keepsRepeats { continue }
             let helpers: Set<String> = [
                 "do", "does", "did", "are", "was", "were", "be", "been", "am", "can", "could", "will",
                 "would", "should", "have", "has", "had", "must", "might", "may", "shall",
@@ -1586,7 +1625,8 @@ enum DictationLayout {
     static func restoreOrderedNotes(_ text: String, fallback: String) -> String {
         let expected = notes(fallback).components(separatedBy: "\n")
         let numbered = expected.filter { $0.range(of: #"^\d+\. "#, options: .regularExpression) != nil }
-        let count = numbered.count >= 2 ? numbered.count : spokenOrdinalCount(fallback)
+        let spokenItems = numbered.count >= 2 ? [] : spokenOrdinalItems(fallback)
+        let count = numbered.count >= 2 ? numbered.count : spokenItems.count
         guard count >= 2 else { return text }
         let lines = notes(text).components(separatedBy: "\n")
         let items = lines.filter(isListItem)
@@ -1608,7 +1648,7 @@ enum DictationLayout {
             if keepsOrdinals, let marker = item.range(of: ordinal, options: .regularExpression) {
                 // An ordinal the local layout kept is part of the item itself.
                 let spoken = normalizedStart(String(item[marker]))
-                let kept = numbered.count >= 2 ? body(numbered[number - 1]) : ""
+                let kept = numbered.count >= 2 ? body(numbered[number - 1]) : spokenItems[number - 1]
                 func leading(_ text: String) -> Int {
                     let words = text.split(separator: " ").map { key(String($0)) }
                     let pattern = spoken.split(separator: " ").map(String.init)
@@ -1624,21 +1664,21 @@ enum DictationLayout {
         }.joined(separator: "\n")
     }
 
-    /// Counts "first … second … third" markers in speech that has no punctuation.
-    private static func spokenOrdinalCount(_ text: String) -> Int {
+    /// Splits unpunctuated "first … second … third" speech into the items after each marker.
+    private static func spokenOrdinalItems(_ text: String) -> [String] {
         let words = text.split(whereSeparator: \.isWhitespace).map { key(String($0)) }
         let sequence = ["first", "second", "third", "fourth", "fifth"]
-        var found = 0
-        var previous = -2
-        for (index, word) in words.enumerated() where found < sequence.count {
+        var markers: [Int] = []
+        for (index, word) in words.enumerated() where markers.count < sequence.count {
             let name = word.hasSuffix("ly") ? String(word.dropLast(2)) : word
-            guard name == sequence[found], index - previous >= 2, index + 1 < words.count else { continue }
+            guard name == sequence[markers.count], index - (markers.last ?? -2) >= 2, index + 1 < words.count else { continue }
             if index > 0, ["the", "a", "my", "our", "your", "his", "her", "their", "at", "for", "of"].contains(words[index - 1]) { continue }
             if ["time", "times", "place", "floor", "half", "day", "week", "one", "round", "year"].contains(words[index + 1]) { continue }
-            found += 1
-            previous = index
+            markers.append(index)
         }
-        return found
+        return zip(markers, markers.dropFirst() + [words.count]).map { start, end in
+            words[(start + 1)..<end].joined(separator: " ")
+        }
     }
 
     private static func orderedList(_ sentences: [String]) -> String? {
