@@ -19,6 +19,8 @@ struct KeyboardComposition: Sendable {
 
     private var state: State = .idle
     private var text = ""
+    /// The text ahead of the word being followed.
+    private var anchor = ""
     private var taps: [KeyboardTap?] = []
     /// The spelling a revisited correction replaced.
     private(set) var revisitedOriginal: String?
@@ -32,6 +34,7 @@ struct KeyboardComposition: Sendable {
     mutating func reset() {
         state = .idle
         text = ""
+        anchor = ""
         taps = []
         revisitedOriginal = nil
         revisitedAnchor = nil
@@ -49,7 +52,7 @@ struct KeyboardComposition: Sendable {
         if state == .editing {
             let context = before() ?? ""
             if let last = context.last, Self.isWordCharacter(last) {
-                text = KeyboardTypingPolicy.trailingWord(in: context) ?? String(last)
+                follow(context, last: last)
             } else {
                 state = .idle
             }
@@ -58,7 +61,7 @@ struct KeyboardComposition: Sendable {
             let context = before() ?? ""
             if let last = context.last, Self.isWordCharacter(last) {
                 state = .editing
-                text = KeyboardTypingPolicy.trailingWord(in: context) ?? String(last)
+                follow(context, last: last)
             } else {
                 if let revisitedAnchor, KeyboardCorrectionHistory.anchor(context) != revisitedAnchor {
                     revisitedOriginal = nil
@@ -67,6 +70,7 @@ struct KeyboardComposition: Sendable {
                 }
                 state = .composing
                 text = ""
+                anchor = KeyboardCorrectionHistory.anchor(context)
                 taps = []
             }
         }
@@ -77,6 +81,11 @@ struct KeyboardComposition: Sendable {
             state = .editing
             taps = []
         }
+    }
+
+    private mutating func follow(_ context: String, last: Character) {
+        text = KeyboardTypingPolicy.trailingWord(in: context) ?? String(last)
+        anchor = KeyboardCorrectionHistory.anchor(String(context.dropLast(text.count)))
     }
 
     /// Takes back a character that a sliding press moved elsewhere.
@@ -91,7 +100,7 @@ struct KeyboardComposition: Sendable {
         if Self.isWordCharacter(last) {
             if state == .idle || !before.hasSuffix(text) {
                 state = .editing
-                text = KeyboardTypingPolicy.trailingWord(in: before) ?? String(last)
+                follow(before, last: last)
                 taps = []
             }
             removeLast()
@@ -104,9 +113,9 @@ struct KeyboardComposition: Sendable {
         } else {
             reset()
         }
-        if let word = KeyboardTypingPolicy.trailingWord(in: rest) {
+        if let word = KeyboardTypingPolicy.trailingWord(in: rest), let last = word.last {
             state = .editing
-            text = word
+            follow(rest, last: last)
         }
     }
 
@@ -125,6 +134,7 @@ struct KeyboardComposition: Sendable {
     private mutating func clearWord() {
         state = .idle
         text = ""
+        anchor = ""
         taps = []
         deletedFrom = nil
     }
@@ -155,6 +165,11 @@ struct KeyboardComposition: Sendable {
         let word = KeyboardTypingPolicy.trailingWord(in: before) ?? ""
         if word == text {
             deletedFrom = nil
+            return
+        }
+        if word.isEmpty {
+            // Only the text ahead of this word can be a host lagging behind it.
+            if KeyboardCorrectionHistory.anchor(before) != anchor { reset() }
             return
         }
         if text.hasPrefix(word) || word == deletedFrom { return }

@@ -71,7 +71,6 @@ final class KeyboardAutocorrector {
     /// Takes the user's text replacements and contact names from the system
     /// lexicon.
     func setVocabulary(_ entries: [(input: String, replacement: String)]) {
-        policy = KeyboardTypingPolicy()
         names = [:]
         replacements = [:]
         for entry in entries.prefix(Self.vocabularyLimit) {
@@ -79,14 +78,16 @@ final class KeyboardAutocorrector {
             let output = entry.replacement
             guard KeyboardTypingPolicy.trailingWord(in: input) == input, !output.isEmpty, output.count <= 200 else { continue }
             let key = input.lowercased()
-            if output.lowercased() == key {
+            // Contact names repeat themselves. A shortcut that only changes
+            // case, such as "asap" to "ASAP", is still a replacement.
+            if output == input {
                 if names[key] == nil { names[key] = output }
             } else if replacements[key] == nil {
                 replacements[key] = output
             }
         }
         sortedNames = names.keys.sorted()
-        clearCache()
+        policy = KeyboardTypingPolicy(protecting: replacements.values)
     }
 
     nonisolated static let vocabularyLimit = 4_000
@@ -534,6 +535,7 @@ final class KeyboardAutocorrector {
 
     func display(_ word: String) -> String {
         if word == "i" || word.hasPrefix("i'") { return "I" + word.dropFirst() }
+        if let cased = replacements[word], cased.lowercased() == word { return cased }
         if let cased = Self.properNouns[word] { return cased }
         if let name = names[word], name.first?.isUppercase == true,
            lexicon?.entry(for: word).map({ lexicon?.isCapitalized(at: $0) ?? false }) ?? true {

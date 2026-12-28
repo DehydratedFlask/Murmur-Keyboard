@@ -692,9 +692,13 @@ final class KeyboardPlaneView: UIView {
                 accessibilityHint: alternatives.isEmpty ? nil : "Touch and hold for alternate characters."
             )
         case .character(let character):
-            let isPad: Bool
-            if case .numberPad = c.page { isPad = true } else { isPad = false }
-            let alternatives = isPad ? [] : Self.alternateSymbols(for: character, keyboardType: c.keyboardType)
+            let isPad = c.page.isPad
+            let alternatives: [String]
+            if c.page == .phonePad(symbols: false), character == "0" {
+                alternatives = ["0", "+"]
+            } else {
+                alternatives = isPad ? [] : Self.alternateSymbols(for: character, keyboardType: c.keyboardType)
+            }
             return KeyboardKeyStyle(
                 title: character, font: .systemFont(ofSize: isPad ? 26 : (c.isCompact ? 20 : 22), weight: .regular),
                 glyphColor: glyph, capColor: letterCap, pressedCapColor: letterPressed,
@@ -708,7 +712,7 @@ final class KeyboardPlaneView: UIView {
             return modifier(symbol: symbol, label: label)
         case .delete:
             var style = modifier(symbol: "delete.left", label: "Delete", hint: "Touch and hold to delete faster.")
-            if case .numberPad = c.page {
+            if c.page.isPad {
                 style.capColor = .clear
                 style.symbolPointSize = 20
             }
@@ -717,6 +721,11 @@ final class KeyboardPlaneView: UIView {
             let onLetters = c.page == .letters
             return modifier(title: onLetters ? "123" : "ABC", label: onLetters ? "Numbers" : "Letters")
         case .toggleSymbols:
+            if case .phonePad(let symbols) = c.page {
+                var style = modifier(title: symbols ? "123" : "+*#", size: 17, label: symbols ? "Numbers" : "Symbols")
+                style.capColor = .clear
+                return style
+            }
             let onSymbols = c.page == .symbols
             return modifier(title: onSymbols ? "123" : "#+=", size: 15, label: onSymbols ? "Numbers" : "Symbols")
         case .nextKeyboard:

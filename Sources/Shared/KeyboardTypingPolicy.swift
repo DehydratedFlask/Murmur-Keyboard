@@ -20,6 +20,13 @@ struct KeyboardTypingPolicy {
         }
     }
 
+    /// Keeps the spellings the user's text replacements produce.
+    init(protecting words: some Sequence<String>) {
+        for word in words where Self.isWord(word) {
+            protectedWords.insert(word.lowercased())
+        }
+    }
+
     func correction(for word: String) -> String? {
         guard Self.isWord(word) else { return nil }
         let lower = word.lowercased()

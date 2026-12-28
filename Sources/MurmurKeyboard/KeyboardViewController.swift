@@ -580,8 +580,10 @@ final class KeyboardViewModel: ObservableObject {
         hasTypedInField = false
         correctionHistory.reset()
         switch newKeyboardType {
-        case .numberPad, .phonePad, .asciiCapableNumberPad:
+        case .numberPad, .asciiCapableNumberPad:
             show(.numberPad(decimal: false))
+        case .phonePad:
+            show(.phonePad(symbols: false))
         case .decimalPad:
             show(.numberPad(decimal: true))
         case .numbersAndPunctuation:
@@ -1316,6 +1318,10 @@ final class KeyboardViewModel: ObservableObject {
     }
 
     func toggleSymbols() {
+        if case .phonePad(let symbols) = page {
+            show(.phonePad(symbols: !symbols))
+            return
+        }
         show(page == .symbols ? .numbers : .symbols)
     }
 

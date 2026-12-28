@@ -7,6 +7,14 @@ enum KeyboardPage: Equatable, Sendable {
     case numbers
     case symbols
     case numberPad(decimal: Bool)
+    case phonePad(symbols: Bool)
+
+    var isPad: Bool {
+        switch self {
+        case .numberPad, .phonePad: true
+        case .letters, .numbers, .symbols: false
+        }
+    }
 }
 
 /// The shortcut keys Apple places beside the space bar for some fields.
@@ -83,6 +91,8 @@ enum KeyboardLayout {
         [".", ",", "?", "!", "'"],
     ]
 
+    static let phoneSymbols = ["+", "-", "/", "(", ")", "*", ",", ";", "#"]
+
     private static func characters(_ text: String) -> [String] {
         text.map { String($0) }
     }
@@ -98,7 +108,15 @@ enum KeyboardLayout {
         let grid = Grid(size: size, metrics: metrics)
         switch page {
         case .numberPad(let decimal):
-            return numberPad(grid: grid, decimal: decimal, showsGlobe: showsGlobe)
+            return pad(grid: grid, accessory: decimal ? .character(".") : nil, showsGlobe: showsGlobe)
+        case .phonePad(let symbols):
+            return pad(
+                grid: grid,
+                characters: symbols ? phoneSymbols : digits,
+                bottom: symbols ? "." : "0",
+                accessory: .toggleSymbols,
+                showsGlobe: showsGlobe
+            )
         case .letters, .numbers, .symbols:
             return fullKeyboard(page: page, grid: grid, metrics: metrics, showsGlobe: showsGlobe, bottomRow: bottomRow)
         }
@@ -176,7 +194,7 @@ enum KeyboardLayout {
             for (index, character) in rows[2].enumerated() {
                 keys.append(grid.key(.character(character), column: 1.5 + CGFloat(index) * span, span: span, row: 2))
             }
-        case .numberPad:
+        case .numberPad, .phonePad:
             break
         }
         keys.append(grid.key(.delete, column: 10 - modifierSpan, span: modifierSpan, row: 2))
@@ -214,22 +232,29 @@ enum KeyboardLayout {
         return keys
     }
 
-    private static func numberPad(grid: Grid, decimal: Bool, showsGlobe: Bool) -> [KeyboardLayoutKey] {
+    private static let digits = characters("123456789")
+
+    private static func pad(
+        grid: Grid,
+        characters: [String] = digits,
+        bottom: String = "0",
+        accessory: KeyboardKeyAction?,
+        showsGlobe: Bool
+    ) -> [KeyboardLayoutKey] {
         let span: CGFloat = 10 / 3
         var keys: [KeyboardLayoutKey] = []
-        for digit in 1...9 {
-            let index = digit - 1
-            keys.append(grid.key(.character(String(digit)), column: CGFloat(index % 3) * span, span: span, row: index / 3))
+        for (index, character) in characters.enumerated() {
+            keys.append(grid.key(.character(character), column: CGFloat(index % 3) * span, span: span, row: index / 3))
         }
-        if showsGlobe && decimal {
+        if showsGlobe, let accessory {
             keys.append(grid.key(.nextKeyboard, column: 0, span: span / 2, row: 3))
-            keys.append(grid.key(.character("."), column: span / 2, span: span / 2, row: 3))
+            keys.append(grid.key(accessory, column: span / 2, span: span / 2, row: 3))
         } else if showsGlobe {
             keys.append(grid.key(.nextKeyboard, column: 0, span: span, row: 3))
-        } else if decimal {
-            keys.append(grid.key(.character("."), column: 0, span: span, row: 3))
+        } else if let accessory {
+            keys.append(grid.key(accessory, column: 0, span: span, row: 3))
         }
-        keys.append(grid.key(.character("0"), column: span, span: span, row: 3))
+        keys.append(grid.key(.character(bottom), column: span, span: span, row: 3))
         keys.append(grid.key(.delete, column: span * 2, span: span, row: 3))
         return keys
     }
