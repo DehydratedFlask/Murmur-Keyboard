@@ -48,6 +48,7 @@ final class ICloudSync: ObservableObject {
         static let account = "iCloudSyncAccount"
         static let paused = "iCloudSyncPausedForAccountChange"
         static let pendingKeyPulls = "iCloudSyncPendingKeyPulls"
+        static let pendingUploads = "iCloudSyncPendingUploads"
     }
 
     /// iCloud key-value storage holds 1 MB in total.
@@ -69,6 +70,7 @@ final class ICloudSync: ObservableObject {
     private let observesChanges: Bool
 
     private var baseline: [String: Baseline]
+    private var pendingUploads: Set<String>
     private var keyFingerprints: [String: String]
     private var observers: [NSObjectProtocol] = []
     private var pendingSync: Task<Void, Never>?
@@ -99,6 +101,7 @@ final class ICloudSync: ObservableObject {
         includesAPIKeys = enabled && defaults.bool(forKey: Keys.includesAPIKeys)
         baseline = defaults.data(forKey: Keys.baseline)
             .flatMap { try? PropertyListDecoder().decode([String: Baseline].self, from: $0) } ?? [:]
+        pendingUploads = Set(defaults.stringArray(forKey: Keys.pendingUploads) ?? [])
         keyFingerprints = defaults.dictionary(forKey: Keys.keyFingerprints) as? [String: String] ?? [:]
     }
 
@@ -183,6 +186,10 @@ final class ICloudSync: ObservableObject {
             encoder.outputFormat = .binary
             defaults.set(try? encoder.encode(baseline), forKey: Keys.baseline)
         }
+        if plan.pendingUploads != pendingUploads {
+            pendingUploads = plan.pendingUploads
+            defaults.set(Array(pendingUploads).sorted(), forKey: Keys.pendingUploads)
+        }
 
         if plan.oversized {
             update(.quotaExceeded)
@@ -208,8 +215,9 @@ final class ICloudSync: ObservableObject {
               let data = account.archived() else { return }
         if defaults.data(forKey: Keys.account).flatMap(CloudAccount.init(archived:))?.isSame(as: account) != true {
             baseline = [:]
+            pendingUploads = []
             keyFingerprints = [:]
-            for key in [Keys.baseline, Keys.keyFingerprints, Keys.pendingKeyPulls] {
+            for key in [Keys.baseline, Keys.keyFingerprints, Keys.pendingKeyPulls, Keys.pendingUploads] {
                 defaults.removeObject(forKey: key)
             }
             defaults.set(data, forKey: Keys.account)
@@ -238,10 +246,11 @@ final class ICloudSync: ObservableObject {
         var uploads: [String: Data] = [:]
         var restored: Set<String> = []
         var oversized = false
+        var pendingUploads: Set<String>
     }
 
     private func plan() -> Plan {
-        var plan = Plan(baseline: baseline)
+        var plan = Plan(baseline: baseline, pendingUploads: pendingUploads)
         var stored: [String: Data] = [:]
         for preference in preferences {
             let key = Self.cloudKey(preference)
@@ -285,7 +294,8 @@ final class ICloudSync: ObservableObject {
             }
 
             let previous = baseline[preference.id]
-            if previous?.local == local, previous?.record == remote { continue }
+            if previous?.local == local, previous?.record == remote,
+               !plan.pendingUploads.contains(preference.id) { continue }
 
             if preference.id == "snippets" || preference.id == "personalDictionary" {
                 let merged: Record
@@ -307,8 +317,20 @@ final class ICloudSync: ObservableObject {
                 if preference.id == "personalDictionary" {
                     // Apply the merged dictionary even when the upload cannot fit,
                     // so a size trim does not leave this device on the old list.
-                    if merged != remote { _ = store(merged) }
-                    restore(merged)
+                    // Leave the previous baseline in place until the upload lands,
+                    // and keep the upload pending so the next sync retries it.
+                    let uploaded = merged == remote || store(merged)
+                    var applied = local == merged.value
+                    if !applied, preference.write(merged.value) {
+                        plan.restored.insert(preference.id)
+                        applied = true
+                    }
+                    if uploaded, applied {
+                        plan.baseline[preference.id] = Baseline(record: merged, local: preference.read())
+                        plan.pendingUploads.remove(preference.id)
+                    } else if !uploaded {
+                        plan.pendingUploads.insert(preference.id)
+                    }
                 } else if merged == remote || store(merged) {
                     restore(merged)
                 }
@@ -598,7 +620,8 @@ final class ICloudSync: ObservableObject {
     }
 
     private var hasLocalChanges: Bool {
-        preferences.contains {
+        if !pendingUploads.isEmpty { return true }
+        return preferences.contains {
             let local = $0.read()
             return baseline[$0.id]?.local != local && local.count <= Self.maximumValueBytes
         }
