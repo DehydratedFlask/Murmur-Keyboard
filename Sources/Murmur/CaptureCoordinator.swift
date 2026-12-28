@@ -874,7 +874,8 @@ final class CaptureCoordinator: ObservableObject {
                 let surface = DictationSurface(rawValue: draft.surface) ?? .general
                 let polished = await TranscriptCleanupService.process(
                     original, useFoundationModel: MurmurPreferences.aiCleanupEnabled,
-                    surface: surface, contextBefore: draft.contextBefore, contextAfter: draft.contextAfter
+                    surface: surface, contextBefore: draft.contextBefore, contextAfter: draft.contextAfter,
+                    languageCode: draft.languageCode
                 )
                 let text = surface == .verbatim ? polished : SnippetStore.apply(snippetStore.snippets, to: polished)
                 guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw DictationCaptureError.noSpeech }

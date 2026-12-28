@@ -103,6 +103,8 @@ moving it to the top. Deleting a message also removes it from keyboard History.
 **Settings → Vocabulary**: add names, jargon, preferred
 capitalization (`Siobhan` ← "shiv on"). Stored locally; entries bias
 WhisperKit, optional cloud providers, and the local cleanup model.
+Murmur also corrects common misrecognitions of popular AI, tech and internet
+terms, and your own entry for the same word takes precedence.
 
 ## iCloud sync
 

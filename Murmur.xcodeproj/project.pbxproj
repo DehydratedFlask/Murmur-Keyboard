@@ -25,6 +25,8 @@
 		2F417D0F83F738131D8B2DE1 /* MurmurKeyboard.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 05AD0D5776C091609CEE64DC /* MurmurKeyboard.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		3FB2E1F1BC1D7801B402C165 /* AudioRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD15486FE9E2405472EDB018 /* AudioRecorder.swift */; };
 		A7C3E1F94B28D650C9E5A2B1 /* SpeechSegmenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B2E9C4A1D7F3058E2A4C9D1 /* SpeechSegmenter.swift */; };
+		D0F0A0000000000000000001 /* DefaultVocabulary.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0F0A0000000000000000002 /* DefaultVocabulary.swift */; };
+		D0F0A0000000000000000003 /* DefaultVocabulary.json in Resources */ = {isa = PBXBuildFile; fileRef = D0F0A0000000000000000004 /* DefaultVocabulary.json */; };
 		421B9904F6646C1B26B88CE8 /* TextProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A7366E26F2E6709D6679C88 /* TextProcessor.swift */; };
 		46322A06F708861182B60115 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 856CF47B02A85606D9556C99 /* Localizable.strings */; };
 		4F14AEC41A87ED2E2CDCBC3D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = FBF74434C602C47E5BAA6CED /* Assets.xcassets */; };
@@ -104,6 +106,8 @@
 		83E630941DEB76331065AD9B /* TranscriptEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptEditorView.swift; sourceTree = "<group>"; };
 		E739EF1FADFE80736765782E /* RecordingDraftStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingDraftStore.swift; sourceTree = "<group>"; };
 		05AD0D5776C091609CEE64DC /* MurmurKeyboard.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = MurmurKeyboard.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		D0F0A0000000000000000002 /* DefaultVocabulary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DefaultVocabulary.swift; sourceTree = "<group>"; };
+		D0F0A0000000000000000004 /* DefaultVocabulary.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = DefaultVocabulary.json; sourceTree = "<group>"; };
 		1A7366E26F2E6709D6679C88 /* TextProcessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TextProcessor.swift; sourceTree = "<group>"; };
 		6B2E9C4A1D7F3058E2A4C9D1 /* SpeechSegmenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechSegmenter.swift; sourceTree = "<group>"; };
 		1BA6007B1162B90620FB693D /* DarwinNotificationCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DarwinNotificationCenter.swift; sourceTree = "<group>"; };
@@ -261,6 +265,8 @@
 				5FBD1FE5F80F062DB789E32A /* OnboardingView.swift */,
 				254C34AE029C127E98D897BF /* PrivacyInfo.xcprivacy */,
 				6B2E9C4A1D7F3058E2A4C9D1 /* SpeechSegmenter.swift */,
+				D0F0A0000000000000000004 /* DefaultVocabulary.json */,
+				D0F0A0000000000000000002 /* DefaultVocabulary.swift */,
 				1A7366E26F2E6709D6679C88 /* TextProcessor.swift */,
 				DB01809BC96EC988C7C54E58 /* TranscriptionService.swift */,
 				A00B3AA754090800C4A190AB /* TranscriptionStore.swift */,
@@ -396,6 +402,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				4F14AEC41A87ED2E2CDCBC3D /* Assets.xcassets in Resources */,
+				D0F0A0000000000000000003 /* DefaultVocabulary.json in Resources */,
 				46322A06F708861182B60115 /* Localizable.strings in Resources */,
 				5B214DAB1EF667EA1473632C /* PrivacyInfo.xcprivacy in Resources */,
 			);
@@ -441,6 +448,7 @@
 				F836AB23661F014B05BA9F2F /* OnboardingView.swift in Sources */,
 				C944553A8C6BBDA2511FB912 /* SharedDefaults.swift in Sources */,
 				A7C3E1F94B28D650C9E5A2B1 /* SpeechSegmenter.swift in Sources */,
+				D0F0A0000000000000000001 /* DefaultVocabulary.swift in Sources */,
 				421B9904F6646C1B26B88CE8 /* TextProcessor.swift in Sources */,
 				1E0C52CD9D03926CC52517B3 /* TranscriptionService.swift in Sources */,
 				59F568EC577699F68FA4AE92 /* TranscriptionStore.swift in Sources */,
