@@ -1,6 +1,6 @@
 <div align="center">
 
-# Murmur 3.1.3
+# Murmur 3.1.4
 
 **The voice keyboard that speaks *your* language.**
 On-device transcription with Moonshine V2, Whisper, SenseVoice or Parakeet, polished into the text you meant to write — never a verbatim dump of pauses and stutters.
