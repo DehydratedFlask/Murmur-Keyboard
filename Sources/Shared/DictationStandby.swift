@@ -264,15 +264,14 @@ enum ShortcutDictation {
     enum Action: Equatable, Sendable {
         case start
         case stop
-        case ignore
     }
 
     /// The same shortcut starts and stops, so a second press always finishes.
+    /// During transcription it waits for and delivers the result.
     static func action(for state: CaptureState) -> Action {
         switch state {
         case .idle: return .start
-        case .starting, .recording: return .stop
-        case .processing: return .ignore
+        case .starting, .recording, .processing: return .stop
         }
     }
 

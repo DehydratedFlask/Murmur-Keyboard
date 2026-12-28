@@ -1405,6 +1405,7 @@ final class KeyboardViewModel: ObservableObject {
     /// Stops recording from the dictation panel and lets Murmur transcribe,
     /// clean up and insert the result.
     func finishDictation() {
+        refreshSharedState()
         switch dictationPhase {
         case .recording, .paused:
             requestStop()

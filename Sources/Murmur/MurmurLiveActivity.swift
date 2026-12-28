@@ -42,9 +42,10 @@ enum MurmurDictationLiveActivity {
 
     static var isRunning: Bool { desired != nil && !liveActivities.isEmpty }
 
-    static func showShortcut(_ phase: MurmurDictationAttributes.ShortcutPhase) {
-        guard var state = desired, state.shortcut != nil else { return }
+    static func showShortcut(_ phase: MurmurDictationAttributes.ShortcutPhase, adopt: Bool = false) {
+        guard var state = desired, adopt || state.shortcut != nil else { return }
         state.shortcut = phase
+        state.standbyUntil = nil
         state.isPaused = false
         show(state)
     }
