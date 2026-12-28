@@ -11,6 +11,12 @@ struct MurmurDictationAttributes: ActivityAttributes, Sendable {
         var isPaused: Bool = false
         /// Set while the background session waits for the next dictation.
         var standbyUntil: Date? = nil
+        /// Set for dictation started from the Action Button or Shortcuts.
+        var shortcut: ShortcutPhase? = nil
+    }
+
+    enum ShortcutPhase: String, Codable, Sendable {
+        case listening, transcribing, copyPending
     }
 
     /// Shown on the Lock Screen / expanded island.
@@ -18,15 +24,29 @@ struct MurmurDictationAttributes: ActivityAttributes, Sendable {
 }
 
 /// One Live Activity covers a whole background session. iOS only lets an app
-/// start an activity in the foreground, so later dictations update this one.
+/// start an activity in the foreground or from a LiveActivityIntent, so later
+/// dictations update this one.
 @MainActor
 enum MurmurDictationLiveActivity {
     private typealias State = MurmurDictationAttributes.ContentState
     private static var desired: State?
     private static var updateTask: Task<Void, Never>?
 
-    static func start() {
-        show(State(startedAt: Date()))
+    @discardableResult
+    static func start(shortcut: Bool = false) -> Bool {
+        show(State(startedAt: Date(), shortcut: shortcut ? .listening : nil))
+        return isRunning
+    }
+
+    static var isEnabled: Bool { ActivityAuthorizationInfo().areActivitiesEnabled }
+
+    static var isRunning: Bool { desired != nil && !liveActivities.isEmpty }
+
+    static func showShortcut(_ phase: MurmurDictationAttributes.ShortcutPhase) {
+        guard var state = desired, state.shortcut != nil else { return }
+        state.shortcut = phase
+        state.isPaused = false
+        show(state)
     }
 
     static func showStandby(until expiry: Date) {

@@ -5,6 +5,10 @@ import SwiftUI
 /// App-lifetime owner of capture, recovery and delivery. Navigation never owns audio work.
 @MainActor
 final class CaptureCoordinator: ObservableObject {
+    /// Shared so a shortcut that launches Murmur in the background reaches the
+    /// same capture state as the app's interface.
+    static let shared = CaptureCoordinator()
+
     let recorder = AudioRecorder()
     let transcriptionService = TranscriptionService()
     let store = TranscriptionStore()
@@ -27,7 +31,16 @@ final class CaptureCoordinator: ObservableObject {
     @Published var showCloudFallbackToast = false
     @Published private(set) var recordingStartedAt: Date?
     private var previewTask: Task<Void, Never>?
-    private var pendingClipboardText: String?
+    private var pendingClipboard: PendingClipboard?
+    private static let pendingClipboardKey = "pendingClipboard"
+    /// Set while the current capture was started by a shortcut.
+    @Published private(set) var isShortcutCapture = false
+    private var shortcutInPlace = false
+    private var shortcutStarting = false
+    private var shortcutStartDeferred = false
+    private var shortcutWaiter: CheckedContinuation<ShortcutResult, Never>?
+    private var shortcutWaiterID = UUID()
+    private var showsCopyPending = false
     private var dictationTask: Task<Void, Never>?
     private var dictationTaskID: UInt = 0
     private var transcriptionTask: Task<Void, Never>?
@@ -83,6 +96,13 @@ final class CaptureCoordinator: ObservableObject {
             self?.recordingInterrupted(message)
         }.store(in: &subscriptions)
         recorder.onWarmEngineLost = { [weak self] reason in self?.endStandby(reason) }
+        if let data = UserDefaults.standard.data(forKey: Self.pendingClipboardKey),
+           let pending = try? JSONDecoder().decode(PendingClipboard.self, from: data), pending.isFresh(at: Date()) {
+            pendingClipboard = pending
+            showsCopyPending = true
+        } else {
+            UserDefaults.standard.removeObject(forKey: Self.pendingClipboardKey)
+        }
     }
 
     func bootstrap() {
@@ -97,6 +117,7 @@ final class CaptureCoordinator: ObservableObject {
         prepareModel()
         handleStartDictationRequest()
         handleCaptureRequest()
+        finishClipboardDeliveryIfPossible()
     }
 
     private func prepareModel() {
@@ -115,7 +136,6 @@ final class CaptureCoordinator: ObservableObject {
     }
 
     private func recordingInterrupted(_ message: String) {
-        appState.isCapturing = false
         previewTask?.cancel()
         MurmurDictationLiveActivity.end()
         if let draft = activeDraft {
@@ -163,12 +183,24 @@ final class CaptureCoordinator: ObservableObject {
     }
 
     func copyText(_ text: String) {
-        pendingClipboardText = text
-        finishClipboardDeliveryIfPossible()
+        if UIApplication.shared.applicationState == .active {
+            pendingClipboard = PendingClipboard(text: text, createdAt: Date())
+            finishClipboardDeliveryIfPossible(toastSeconds: 2)
+        } else {
+            setPendingClipboard(text)
+        }
+    }
+
+    private func setPendingClipboard(_ text: String?) {
+        pendingClipboard = text.map { PendingClipboard(text: $0, createdAt: Date()) }
+        if let pendingClipboard, let data = try? JSONEncoder().encode(pendingClipboard) {
+            UserDefaults.standard.set(data, forKey: Self.pendingClipboardKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: Self.pendingClipboardKey)
+        }
     }
 
     func cancelKeyboardDictationFromScreen() {
-        appState.isCapturing = false
         dictationTask?.cancel()
         previewTask?.cancel()
         MurmurDictationLiveActivity.end()
@@ -253,6 +285,7 @@ final class CaptureCoordinator: ObservableObject {
             stopAndTranscribe()
         } else {
             if captureDestination == .keyboard { captureDestination = .note }
+            resetShortcutCapture()
             isDictationFromKeyboard = false
             keyboardDictationSessionID = nil
             inPlaceSessionID = nil
@@ -289,16 +322,20 @@ final class CaptureCoordinator: ObservableObject {
             return
         }
         captureStartPending = true
+        showsCopyPending = false
+        if pendingClipboard != nil { setPendingClipboard(nil) }
+        let backgroundShortcut = shortcutInPlace
         defer {
             captureStartPending = false
             if !recorder.isRecording, !isProcessing {
                 lifecycle.finish(operationID)
+                if isShortcutCapture, !shortcutStarting { resetShortcutCapture() }
                 if standby.isBusy { captureSettled() }
                 publishLease()
             }
         }
         clearErrorMessage()
-        await recorder.requestPermission()
+        if backgroundShortcut { recorder.checkPermission() } else { await recorder.requestPermission() }
         guard !Task.isCancelled, lifecycle.owns(operationID) else { return }
         guard recorder.hasPermission else {
             showMicPermissionAlert = true
@@ -314,8 +351,9 @@ final class CaptureCoordinator: ObservableObject {
         // to the foreground, which is exactly when a keyboard-initiated
         // dictation starts. Wait for it to be active instead of failing.
         let inPlace = inPlaceSessionID != nil && inPlaceSessionID == keyboardDictationSessionID
+        let skipsForeground = inPlace || backgroundShortcut
         var waited = 0
-        while !inPlace, UIApplication.shared.applicationState != .active, waited < 30 {
+        while !skipsForeground, UIApplication.shared.applicationState != .active, waited < 30 {
             do {
                 try await Task.sleep(for: .milliseconds(100))
             } catch {
@@ -329,7 +367,7 @@ final class CaptureCoordinator: ObservableObject {
             requestForegroundFallback()
             return
         }
-        guard inPlace || UIApplication.shared.applicationState == .active, !Task.isCancelled else {
+        guard skipsForeground || UIApplication.shared.applicationState == .active, !Task.isCancelled else {
             releaseCaptureLease()
             if !Task.isCancelled { presentError("Open Murmur to start the microphone.") }
             return
@@ -362,6 +400,13 @@ final class CaptureCoordinator: ObservableObject {
             releaseCaptureLease()
             return
         } catch {
+            if backgroundShortcut {
+                // The shortcut opens Murmur and tries again in the foreground.
+                try? draftStore.discard(draft)
+                activeDraft = nil
+                releaseCaptureLease()
+                return
+            }
             if inPlace {
                 try? draftStore.discard(draft)
                 activeDraft = nil
@@ -412,9 +457,8 @@ final class CaptureCoordinator: ObservableObject {
     /// and the silent retry.
     private func didStartRecording() {
         if let operation = lifecycle.operation { lifecycle.move(operation.id, to: .recording) }
-        appState.isCapturing = true
         recordingStartedAt = Date()
-        MurmurDictationLiveActivity.start()
+        MurmurDictationLiveActivity.start(shortcut: isShortcutCapture)
         startLivePreview()
         defer {
             beginStandbyCapture()
@@ -543,6 +587,7 @@ final class CaptureCoordinator: ObservableObject {
                 reloadsModelOnForeground = false
                 prepareModel()
             }
+            finishClipboardDeliveryIfPossible()
             publishLease()
         }.store(in: &subscriptions)
         let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
@@ -585,6 +630,7 @@ final class CaptureCoordinator: ObservableObject {
             return
         }
         _ = SharedDefaults.consumeDictationRequested()
+        resetShortcutCapture()
         dictationTask?.cancel()
         fallbackSessionID = nil
         inPlaceSessionID = sessionID
@@ -618,7 +664,7 @@ final class CaptureCoordinator: ObservableObject {
             standby.captureBegan(now: Date())
             return
         }
-        guard isDictationFromKeyboard, standbyDuration > 0,
+        guard isDictationFromKeyboard, !isShortcutCapture, standbyDuration > 0,
               ProcessInfo.processInfo.thermalState != .critical,
               recorder.holdEngine() else { return }
         standby.arm(duration: standbyDuration, now: Date(), busy: true)
@@ -693,11 +739,17 @@ final class CaptureCoordinator: ObservableObject {
 
     private func captureSettled() {
         inPlaceSessionID = nil
+        if isShortcutCapture, !shortcutStarting {
+            finishShortcut(.failed("Dictation ended before a transcription was ready."))
+            resetShortcutCapture()
+        }
         if standby.captureEnded(now: Date()) {
             unloadIdleModel()
         }
         checkThermalState()
-        if standby.isActive {
+        if showsCopyPending, !standby.isActive {
+            MurmurDictationLiveActivity.showShortcut(.copyPending)
+        } else if standby.isActive {
             endedDuringCapture = false
             refreshStandbyActivity()
         } else {
@@ -778,14 +830,19 @@ final class CaptureCoordinator: ObservableObject {
         if let id = keyboardDictationSessionID, recorder.isRecording, SharedDefaults.isStopPending(sessionID: id) {
             handleKeyboardStopRequest()
         }
+        // Background recording from a shortcut must stay visible in a Live Activity.
+        if shortcutInPlace, recorder.isRecording, UIApplication.shared.applicationState != .active,
+           !MurmurDictationLiveActivity.isRunning {
+            stopAndTranscribe()
+        }
         publishLease(notify: false)
     }
 
     func stopAndTranscribe() {
-        appState.isCapturing = false
         guard !isProcessing, let draft = activeDraft else { return }
         beginFinalization()
-        if !standby.isActive { MurmurDictationLiveActivity.end() }
+        if isShortcutCapture { MurmurDictationLiveActivity.showShortcut(.transcribing) }
+        else if !standby.isActive { MurmurDictationLiveActivity.end() }
         recorder.stopRecording()
         recorder.cleanupRecording()
         recordingStartedAt = nil
@@ -796,6 +853,7 @@ final class CaptureCoordinator: ObservableObject {
     func retryDraft(_ draft: RecordingDraft) {
         guard !recorder.isRecording, !recorder.isStarting, !isProcessing, !captureStartPending else { return }
         // A retry is a fresh app action; never send it to a field from an old session.
+        resetShortcutCapture()
         isDictationFromKeyboard = false
         keyboardDictationSessionID = nil
         transcribeDraft(draft, sessionID: nil, destination: draft.destination == .clipboard ? .clipboard : .note)
@@ -888,12 +946,13 @@ final class CaptureCoordinator: ObservableObject {
 
                 try Task.checkCancellation()
                 guard lifecycle.owns(operationID) else { throw CancellationError() }
-                if let sessionID, lifecycle.canDeliver(operationID, to: SharedDefaults.currentDictationSessionID()) {
+                if isShortcutCapture {
+                    await deliverShortcutResult(text, entryID: entry.id.uuidString, sessionID: sessionID, destination: destination)
+                } else if let sessionID, lifecycle.canDeliver(operationID, to: SharedDefaults.currentDictationSessionID()) {
                     SharedDefaults.setPendingText(text, sessionID: sessionID, entryID: entry.id.uuidString)
                     successHaptic.notificationOccurred(.success)
                 } else if destination == .clipboard {
-                    pendingClipboardText = text
-                    finishClipboardDeliveryIfPossible()
+                    copyText(text)
                 }
                 if didFallback {
                     showCloudFallbackToast = true
@@ -913,6 +972,7 @@ final class CaptureCoordinator: ObservableObject {
                     signalKeyboardDictationAbandoned(reason: message + " Your recording is saved in Murmur.")
                 }
                 presentError(message + " Your recording is saved below.")
+                if isShortcutCapture { finishShortcut(.failed(message)) }
             }
         }
     }
@@ -981,7 +1041,6 @@ final class CaptureCoordinator: ObservableObject {
     }
 
     func keepActiveDraft() {
-        appState.isCapturing = false
         guard let draft = activeDraft else { return }
         previewTask?.cancel()
         recorder.stopRecording()
@@ -1009,6 +1068,7 @@ final class CaptureCoordinator: ObservableObject {
 
             // Cancel any prior stale / background task before starting new work.
             dictationTask?.cancel()
+            resetShortcutCapture()
             inPlaceSessionID = nil
             fallbackSessionID = nil
 
@@ -1035,6 +1095,7 @@ final class CaptureCoordinator: ObservableObject {
             presentError("Finish the current dictation before starting another.")
             return
         }
+        resetShortcutCapture()
         captureDestination = request.destination
         inPlaceSessionID = nil
         isDictationFromKeyboard = false
@@ -1043,15 +1104,306 @@ final class CaptureCoordinator: ObservableObject {
         dictationTask = handleDictationRequest()
     }
 
-    func finishClipboardDeliveryIfPossible() {
-        guard UIApplication.shared.applicationState == .active, let text = pendingClipboardText else { return }
-        UIPasteboard.general.string = text
-        pendingClipboardText = nil
+    /// A copy that waited for Murmur to open keeps its notice up longer.
+    func finishClipboardDeliveryIfPossible(toastSeconds: Double = 4) {
+        guard UIApplication.shared.applicationState == .active, let pending = pendingClipboard else { return }
+        setPendingClipboard(nil)
+        if showsCopyPending {
+            showsCopyPending = false
+            if !isCapturing { captureSettled() }
+        }
+        guard pending.isFresh(at: Date()) else { return }
+        UIPasteboard.general.string = pending.text
         showCopiedToast = true
         toastDismissTask?.cancel()
         toastDismissTask = Task {
-            try? await Task.sleep(for: .seconds(2))
+            try? await Task.sleep(for: .seconds(toastSeconds))
             if !Task.isCancelled { showCopiedToast = false }
+        }
+    }
+
+    // MARK: - Shortcuts
+
+    private var shortcutCaptureState: ShortcutDictation.CaptureState {
+        if isProcessing { return .processing }
+        if recorder.isRecording { return .recording }
+        if captureStartPending || recorder.isStarting || shortcutStarting || shortcutStartDeferred { return .starting }
+        return .idle
+    }
+
+    private func resetShortcutCapture() {
+        isShortcutCapture = false
+        shortcutInPlace = false
+    }
+
+    /// Starts a dictation, or finishes the one in progress.
+    /// `openApp` brings Murmur to the foreground and returns whether it did.
+    func toggleShortcutDictation(
+        destination: CaptureDestination,
+        supportsBackgroundRecording: Bool,
+        openApp: () async -> Bool
+    ) async -> ShortcutResult {
+        bootstrap()
+        let result = await performShortcutToggle(
+            destination: destination, supportsBackgroundRecording: supportsBackgroundRecording, openApp: openApp
+        )
+        if supportsBackgroundRecording, !MurmurDictationLiveActivity.isRunning {
+            // iOS ends the app when an AudioRecordingIntent returns with an
+            // active audio session and no Live Activity.
+            if recorder.isRecording { stopAndTranscribe() }
+            if standby.isActive { endStandby(.audioUnavailable) }
+            await recorder.finishReleasingAudioSession()
+        }
+        return result
+    }
+
+    private func performShortcutToggle(
+        destination: CaptureDestination,
+        supportsBackgroundRecording: Bool,
+        openApp: () async -> Bool
+    ) async -> ShortcutResult {
+        switch ShortcutDictation.action(for: shortcutCaptureState) {
+        case .ignore:
+            return .none
+        case .stop:
+            return await finishShortcutDictation(openApp: openApp)
+        case .start:
+            break
+        }
+        // Silence can end a dictation before the second press. That press
+        // delivers the waiting text instead of starting another recording.
+        if destination == .clipboard, hasWaitingClipboard {
+            return await deliverWaitingClipboard(openApp: openApp)
+        }
+
+        dictationTask?.cancel()
+        dictationTask = nil
+        dictationTaskID &+= 1
+        resetShortcutCapture()
+        showsCopyPending = false
+        if standby.isBusy { captureSettled() }
+        isShortcutCapture = true
+        shortcutStarting = true
+        defer { shortcutStarting = false }
+        inPlaceSessionID = nil
+        fallbackSessionID = nil
+        isDictationFromKeyboard = false
+        keyboardDictationSessionID = nil
+        keyboardCompletionMessage = nil
+        captureDestination = destination
+        clearErrorMessage()
+
+        recorder.checkPermission()
+        let inPlace = UIApplication.shared.applicationState != .active
+            && ShortcutDictation.canStartInPlace(
+                supportsBackgroundRecording: supportsBackgroundRecording,
+                microphoneGranted: recorder.hasPermission,
+                liveActivitiesEnabled: MurmurDictationLiveActivity.isEnabled
+            )
+        if inPlace, MurmurDictationLiveActivity.start(shortcut: true) {
+            shortcutInPlace = true
+            if destination == .clipboard, let sessionID = await claimKeyboard() {
+                isDictationFromKeyboard = true
+                keyboardDictationSessionID = sessionID
+                publishLease()
+            }
+            await startRecording()
+            if recorder.isRecording || isProcessing { return .started }
+            releaseShortcutKeyboard()
+            shortcutInPlace = false
+        }
+
+        if UIApplication.shared.applicationState != .active {
+            guard await openApp() else {
+                resetShortcutCapture()
+                captureSettled()
+                return .failed("Open Murmur to start dictating.")
+            }
+        }
+        if supportsBackgroundRecording, !MurmurDictationLiveActivity.start(shortcut: true) {
+            // Without a Live Activity the microphone can only open after the
+            // AudioRecordingIntent returns.
+            shortcutStartDeferred = true
+            dictationTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(800))
+                guard let self else { return }
+                shortcutStartDeferred = false
+                guard !Task.isCancelled, isShortcutCapture else { return }
+                await startRecording()
+                if !recorder.isRecording, !isProcessing, isShortcutCapture {
+                    resetShortcutCapture()
+                    captureSettled()
+                }
+            }
+            return .started
+        }
+        await startRecording()
+        if recorder.isRecording || isProcessing { return .started }
+        resetShortcutCapture()
+        captureSettled()
+        return .failed(errorMessage ?? "Couldn't start the microphone. Please try again.")
+    }
+
+    func finishShortcutDictation(openApp: () async -> Bool) async -> ShortcutResult {
+        bootstrap()
+        switch shortcutCaptureState {
+        case .idle:
+            return hasWaitingClipboard ? await deliverWaitingClipboard(openApp: openApp) : .none
+        case .starting:
+            for _ in 0..<50 where shortcutCaptureState == .starting {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            guard shortcutCaptureState == .recording else { return .none }
+        case .processing:
+            return .none
+        case .recording:
+            break
+        }
+        if !isShortcutCapture, !isDictationFromKeyboard, captureDestination == .clipboard {
+            // A clipboard recording started in the app still needs delivery.
+            isShortcutCapture = true
+        }
+        guard isShortcutCapture else {
+            if let sessionID = keyboardDictationSessionID {
+                SharedDefaults.requestDictationStop(sessionID: sessionID)
+                handleKeyboardStopRequest()
+            } else {
+                stopAndTranscribe()
+            }
+            return .none
+        }
+        let id = UUID()
+        shortcutWaiterID = id
+        let timeout = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(ShortcutDictation.resultTimeout))
+            guard let self, !Task.isCancelled, shortcutWaiterID == id else { return }
+            finishShortcut(.timedOut)
+        }
+        let result = await withCheckedContinuation { continuation in
+            shortcutWaiter = continuation
+            stopAndTranscribe()
+            if !isProcessing { finishShortcut(.none) }
+        }
+        timeout.cancel()
+        if result == .needsAppToCopy {
+            return await deliverWaitingClipboard(openApp: openApp)
+        }
+        return result
+    }
+
+    private var hasWaitingClipboard: Bool {
+        showsCopyPending && pendingClipboard?.isFresh(at: Date()) == true
+    }
+
+    private func deliverWaitingClipboard(openApp: () async -> Bool) async -> ShortcutResult {
+        if await openApp() {
+            await waitUntilActive()
+            finishClipboardDeliveryIfPossible()
+            if pendingClipboard == nil { return .copied }
+        }
+        showPendingCopy()
+        return .needsAppToCopy
+    }
+
+    private func finishShortcut(_ result: ShortcutResult) {
+        guard let waiter = shortcutWaiter else { return }
+        shortcutWaiter = nil
+        waiter.resume(returning: result)
+    }
+
+    private func claimKeyboard() async -> String? {
+        guard SharedDefaults.isKeyboardVisible() else { return nil }
+        let sessionID = UUID().uuidString
+        SharedDefaults.requestKeyboardClaim(sessionID: sessionID)
+        let deadline = Date().addingTimeInterval(ShortcutDictation.keyboardClaimTimeout)
+        while Date() < deadline {
+            if SharedDefaults.currentDictationSessionID() == sessionID { return sessionID }
+            if SharedDefaults.pendingKeyboardClaim() == nil {
+                return SharedDefaults.currentDictationSessionID() == sessionID ? sessionID : nil
+            }
+            try? await Task.sleep(for: .milliseconds(30))
+        }
+        SharedDefaults.clearKeyboardClaim()
+        return SharedDefaults.currentDictationSessionID() == sessionID ? sessionID : nil
+    }
+
+    private func releaseShortcutKeyboard() {
+        guard let sessionID = keyboardDictationSessionID else { return }
+        if SharedDefaults.currentDictationSessionID() == sessionID {
+            SharedDefaults.clearDictationContext()
+            SharedDefaults.clearDictationSession()
+        }
+        keyboardDictationSessionID = nil
+        isDictationFromKeyboard = false
+        publishLease()
+    }
+
+    private func deliverShortcutResult(_ text: String, entryID: String, sessionID: String?, destination: CaptureDestination) async {
+        if let sessionID, SharedDefaults.currentDictationSessionID() != sessionID {
+            // The keyboard dropped this session, so nothing is inserted or copied.
+            finishShortcut(.none)
+            return
+        }
+        let appActive = UIApplication.shared.applicationState == .active
+        var delivery = ShortcutDictation.delivery(
+            copiesToClipboard: destination == .clipboard,
+            keyboardVisible: SharedDefaults.isKeyboardVisible(),
+            appActive: appActive
+        )
+        if delivery == .keyboard {
+            var target = sessionID
+            if target == nil {
+                target = await claimKeyboard()
+                if Task.isCancelled {
+                    if let target, SharedDefaults.currentDictationSessionID() == target {
+                        SharedDefaults.clearDictationContext()
+                        SharedDefaults.clearDictationSession()
+                    }
+                    return
+                }
+                if let target { SharedDefaults.setDictationPhase(.processing, sessionID: target) }
+            }
+            if let target {
+                SharedDefaults.clearDictationContext()
+                SharedDefaults.setPendingText(text, sessionID: target, entryID: entryID)
+                finishShortcut(.inserted)
+                return
+            }
+            delivery = .openAppToCopy
+        }
+        if let sessionID, SharedDefaults.currentDictationSessionID() == sessionID {
+            SharedDefaults.clearDictationContext()
+            SharedDefaults.clearDictationSession()
+        }
+        switch delivery {
+        case .keyboard:
+            break
+        case .history:
+            finishShortcut(.saved)
+        case .clipboard:
+            copyText(text)
+            finishShortcut(.copied)
+        case .openAppToCopy:
+            setPendingClipboard(text)
+            if shortcutWaiter != nil {
+                finishShortcut(.needsAppToCopy)
+            } else {
+                showsCopyPending = true
+            }
+        }
+    }
+
+    private func showPendingCopy() {
+        guard pendingClipboard != nil, !isCapturing else { return }
+        showsCopyPending = true
+        if !standby.isActive, MurmurDictationLiveActivity.start(shortcut: true) {
+            MurmurDictationLiveActivity.showShortcut(.copyPending)
+        }
+    }
+
+    private func waitUntilActive() async {
+        for _ in 0..<30 where UIApplication.shared.applicationState != .active {
+            try? await Task.sleep(for: .milliseconds(100))
         }
     }
 

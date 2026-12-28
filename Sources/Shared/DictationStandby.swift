@@ -254,3 +254,85 @@ enum DictationWatchdog {
     static let staleStartMessage = "Dictation didn’t start. Tap to try again."
     static let lostMessage = "Murmur stopped running. Saved audio is in Murmur’s History."
 }
+
+/// Decisions for dictation started from the Action Button or Shortcuts.
+enum ShortcutDictation {
+    enum CaptureState: Equatable, Sendable {
+        case idle, starting, recording, processing
+    }
+
+    enum Action: Equatable, Sendable {
+        case start
+        case stop
+        case ignore
+    }
+
+    /// The same shortcut starts and stops, so a second press always finishes.
+    static func action(for state: CaptureState) -> Action {
+        switch state {
+        case .idle: return .start
+        case .starting, .recording: return .stop
+        case .processing: return .ignore
+        }
+    }
+
+    /// iOS only allows recording from a background shortcut with a Live Activity
+    /// and microphone access that was granted earlier.
+    static func canStartInPlace(supportsBackgroundRecording: Bool, microphoneGranted: Bool, liveActivitiesEnabled: Bool) -> Bool {
+        supportsBackgroundRecording && microphoneGranted && liveActivitiesEnabled
+    }
+
+    enum Delivery: Equatable, Sendable {
+        case keyboard
+        case clipboard
+        case openAppToCopy
+        case history
+    }
+
+    static func delivery(copiesToClipboard: Bool, keyboardVisible: Bool, appActive: Bool) -> Delivery {
+        guard copiesToClipboard else { return .history }
+        if appActive { return .clipboard }
+        if keyboardVisible { return .keyboard }
+        return .openAppToCopy
+    }
+
+    /// Longest a shortcut waits for the transcript before returning.
+    static let resultTimeout: TimeInterval = 20
+    /// How long the app waits for a visible keyboard to take over a dictation.
+    static let keyboardClaimTimeout: TimeInterval = 0.6
+    /// A clipboard result that could not be copied is kept this long.
+    static let pendingClipboardLifetime: TimeInterval = 15 * 60
+}
+
+enum ShortcutResult: Equatable, Sendable {
+    case none
+    case started
+    case inserted
+    case copied
+    case needsAppToCopy
+    case saved
+    case failed(String)
+    case timedOut
+}
+
+/// Whether the Murmur keyboard is on screen, refreshed while it is visible.
+enum KeyboardPresence {
+    static let limit: TimeInterval = 3
+
+    static func isVisible(lastSeen: TimeInterval, now: Date) -> Bool {
+        guard lastSeen > 0 else { return false }
+        let age = now.timeIntervalSince1970 - lastSeen
+        return age >= -1 && age < limit
+    }
+}
+
+/// A clipboard result waiting for Murmur to be in the foreground.
+struct PendingClipboard: Codable, Equatable, Sendable {
+    var text: String
+    var createdAt: Date
+
+    func isFresh(at now: Date) -> Bool {
+        let age = now.timeIntervalSince(createdAt)
+        return age >= -5 && age < ShortcutDictation.pendingClipboardLifetime
+    }
+}

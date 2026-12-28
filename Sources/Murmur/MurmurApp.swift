@@ -3,7 +3,7 @@ import SwiftUI
 @main
 struct MurmurApp: App {
     @StateObject private var appState = AppState.shared
-    @StateObject private var capture = CaptureCoordinator()
+    @StateObject private var capture = CaptureCoordinator.shared
     @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
     @AppStorage("appearanceMode") private var appearanceMode: String = AppearanceMode.auto.rawValue
     @Environment(\.scenePhase) private var scenePhase
@@ -16,6 +16,7 @@ struct MurmurApp: App {
         }
         SharedDefaults.setModelReady(false, progressText: nil)
         SharedDefaults.clearStandbyLease()
+        SharedDefaults.clearKeyboardClaim()
         _ = SharedDefaults.consumeEndStandbyRequest()
     }
     var body: some Scene {
@@ -90,7 +91,6 @@ final class AppState: ObservableObject {
     @Published var editEntryID: UUID?
     @Published var pauseRequest: Bool?
     @Published var pauseRequestSequence: UInt = 0
-    var isCapturing = false
 
     func finishCapture() {
         if let sessionID = SharedDefaults.currentDictationSessionID() {

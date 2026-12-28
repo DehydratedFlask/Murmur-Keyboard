@@ -509,6 +509,12 @@ final class AudioRecorder: ObservableObject {
         Task { await Self.deactivateAudioSession(generation: generation) }
     }
 
+    /// Waits until an idle audio session is inactive.
+    func finishReleasingAudioSession() async {
+        guard !isRecording, !keepsEngineWarm, audioSessionGeneration == nil else { return }
+        await Self.deactivateAudioSession(generation: nil)
+    }
+
     /// Tears the engine, tap and session down to a known-empty state before the
     /// next attempt, so a half-configured stack cannot poison the retry.
     func resetAudioStack() async {

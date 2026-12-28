@@ -195,6 +195,7 @@ struct ContentView: View {
             // Immediate check on activation
             checkKeyboardEnabled()
             capture.finishClipboardDeliveryIfPossible()
+            if capture.isShortcutCapture { selectedTab = .dictate }
             openRequestedEditor()
             // Restore model-ready flag for the keyboard extension
             if transcriptionService.modelState == .loaded {
@@ -207,6 +208,9 @@ struct ContentView: View {
             }
         }
         .onChange(of: appState.editEntryID) { openRequestedEditor() }
+        .onChange(of: capture.isShortcutCapture) { _, active in
+            if active { selectedTab = .dictate }
+        }
         .onChange(of: store.entries.count) { openRequestedEditor() }
         .onReceive(store.$lastError) { error in
             if let error {
@@ -243,6 +247,8 @@ struct ContentView: View {
 
                             Text(recorder.isPaused
                                  ? "Recording is paused. Tap play on the keyboard to resume."
+                                 : capture.isShortcutCapture
+                                 ? "Murmur keeps recording in the background. Run the shortcut again to finish."
                                  : "Murmur keeps recording in the background. Tap the checkmark on the keyboard to finish.")
                                 .foregroundStyle(.secondary)
                                 .multilineTextAlignment(.center)
@@ -910,8 +916,13 @@ struct SettingsView: View {
                     )
                 }
                 DisclosureGroup {
-                    Text("Add Dictate to Clipboard or Capture a Voice Note in Shortcuts, then assign it to the Action Button. Run it again to finish. Clipboard capture copies the text when Murmur is active.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("In iPhone Settings, open Action Button, choose Shortcut, and pick Dictate to Clipboard or Capture a Note under Murmur. Press once to start dictating and again to finish.")
+                        Text("With the Murmur keyboard open, Dictate to Clipboard inserts your text. Anywhere else, Murmur opens and copies it so you can go back and paste.")
+                        Text("If you add one of these to your own shortcut, turn off Open When Run so dictation starts in the app you are using.")
+                        Text("Keep Live Activities on for Murmur so dictation can start without opening the app.")
+                    }
+                    .font(.footnote).foregroundStyle(.secondary)
                 } label: {
                     settingsRow(icon: "bolt.fill", color: .orange, title: "Action Button & Shortcuts")
                 }

@@ -42,6 +42,9 @@ enum DarwinNotificationCenter {
         /// Keyboard → App: release the background session.
         case endStandbyRequested = "com.murmur.darwin.endStandbyRequested"
 
+        /// App → Keyboard: take over a dictation started from a shortcut.
+        case keyboardClaimRequested = "com.murmur.darwin.keyboardClaimRequested"
+
         /// Keyboard → App: keyboard setup state was reported for the current attempt.
         case keyboardSetupChanged = "com.murmur.darwin.keyboardSetupChanged"
 

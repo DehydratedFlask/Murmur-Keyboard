@@ -154,6 +154,7 @@ class KeyboardViewController: UIInputViewController {
         reportSetupState()
         viewModel.showGlobeKey = needsInputModeSwitchKey
         startDarwinObservers()
+        if hasFullAccess { SharedDefaults.setKeyboardVisible(true) }
         // Let UIKit attach the returning host's proxy before validating the caret.
         scheduleTextChange()
         DispatchQueue.main.async { [weak self] in self?.checkForPendingText() }
@@ -163,6 +164,7 @@ class KeyboardViewController: UIInputViewController {
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         acceptsInput = false
+        if hasFullAccess, Self.observerOwner === self { SharedDefaults.setKeyboardVisible(false) }
         viewModel.closeHistory()
         viewModel.textDocumentProxy = nil
         stopDarwinObservers()
@@ -251,6 +253,8 @@ class KeyboardViewController: UIInputViewController {
 
     private func checkForPendingText() {
         guard acceptsInput, viewModel.hasFullAccess else { return }
+        SharedDefaults.setKeyboardVisible(true)
+        viewModel.claimShortcutDictation()
         viewModel.expireHistoryRows()
         viewModel.restoreActiveDictationSession()
 
@@ -319,6 +323,9 @@ class KeyboardViewController: UIInputViewController {
         DarwinNotificationCenter.observe(.standbyChanged) { [weak self] in
             Task { @MainActor in self?.checkForPendingText() }
         }
+        DarwinNotificationCenter.observe(.keyboardClaimRequested) { [weak self] in
+            Task { @MainActor in self?.checkForPendingText() }
+        }
         DarwinNotificationCenter.observe(.dictationStateChanged) { [weak self] in
             Task { @MainActor in
                 self?.checkForPendingText()
@@ -336,6 +343,7 @@ class KeyboardViewController: UIInputViewController {
         DarwinNotificationCenter.removeObserver(.modelStateChanged)
         DarwinNotificationCenter.removeObserver(.dictationStateChanged)
         DarwinNotificationCenter.removeObserver(.standbyChanged)
+        DarwinNotificationCenter.removeObserver(.keyboardClaimRequested)
     }
 
     private func startPendingTextTimer() {
@@ -1579,6 +1587,30 @@ final class KeyboardViewModel: ObservableObject {
         refreshSharedState()
         guard let url = URL(string: "murmur://dictate") else { return }
         openContainingApp(url)
+    }
+
+    /// Takes over a dictation started from the Action Button or Shortcuts, so
+    /// the result is inserted where the user is typing.
+    func claimShortcutDictation() {
+        guard hasFullAccess, textDocumentProxy != nil, let sessionID = SharedDefaults.pendingKeyboardClaim() else { return }
+        // The app reads the session once the claim is gone, so clear it last.
+        defer { SharedDefaults.clearKeyboardClaim() }
+        guard SharedDefaults.peekPendingTextPayload() == nil else { return }
+        warmFallbackTask?.cancel()
+        warmFallbackTask = nil
+        suppressesAbandonmentNotice = false
+        handoffError = nil
+        let origin = contextSnapshot()
+        SharedDefaults.setDictationContext(
+            surface: dictationSurfaceHint,
+            before: dictationSnippet(origin?.before),
+            after: dictationSnippet(origin?.after)
+        )
+        activeSessionID = sessionID
+        let target = DictationDestination(sessionID: sessionID, origin: dictationLocation(origin))
+        destination = target
+        SharedDefaults.setDictationRequested(false)
+        SharedDefaults.beginDictationSession(destination: target)
     }
 
     /// Polls faster than the one-second safety net while an in-place start is pending.

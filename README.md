@@ -121,7 +121,7 @@ through iCloud Keychain. Both options are off by default.
 - Moonshine V2 Tiny, Small (default) and Medium support English. SenseVoice Small supports English, Mandarin, Cantonese, Japanese and Korean. Whisper Tiny, Base and Small support 99 languages. Parakeet supports 25. Changing models filters the language menus. Murmur preserves existing model choices. Change the engine, check download status, or delete unused downloaded models in **Settings → On-device models**. Optional cloud transcription has its own page under **Settings → Cloud dictation**.
 - Pause/resume a recording and choose **Quick message**, **Thinking time**, or **Stop manually** in Settings. Live preview shows provisional recent speech using the existing local model.
 - Open the keyboard’s sliders menu to change **Formatting style** or **Dictation language**. Enable **Review before inserting** to review or edit finished text before inserting it.
-- Add **Dictate to Clipboard**, **Capture a Voice Note**, or **Finish Dictation** in Shortcuts. Assign a capture shortcut to the Action Button; running it again during recording finishes the session. These shortcuts open Murmur and use its capture UI.
+- Add **Dictate to Clipboard**, **Capture a Voice Note**, or **Finish Dictation** in Shortcuts. Assign a capture shortcut to the Action Button; running it again during recording finishes the session. On iOS 18 and later with Live Activities on, recording starts without leaving the current app. **Dictate to Clipboard** inserts the text when the Murmur keyboard is open; otherwise Murmur opens to copy it.
 - Verbatim preserves recognition output without filler cleanup, dictionary alias replacement, or snippet expansion.
 
 ## Privacy

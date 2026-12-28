@@ -529,6 +529,34 @@ enum SharedDefaults {
         suite.bool(forKey: keyboardActiveKey)
     }
 
+    // MARK: - Keyboard Presence
+
+    private static let keyboardSeenKey = "keyboardVisibleAt"
+    private static let keyboardClaimKey = "shortcutKeyboardClaim"
+
+    static func setKeyboardVisible(_ visible: Bool, at now: Date = Date()) {
+        if visible { suite.set(now.timeIntervalSince1970, forKey: keyboardSeenKey) }
+        else { suite.removeObject(forKey: keyboardSeenKey) }
+    }
+
+    static func isKeyboardVisible(at now: Date = Date()) -> Bool {
+        KeyboardPresence.isVisible(lastSeen: suite.double(forKey: keyboardSeenKey), now: now)
+    }
+
+    /// Asks the visible keyboard to own a dictation the app is starting.
+    static func requestKeyboardClaim(sessionID: String) {
+        suite.set(sessionID, forKey: keyboardClaimKey)
+        DarwinNotificationCenter.post(.keyboardClaimRequested)
+    }
+
+    static func pendingKeyboardClaim() -> String? {
+        suite.string(forKey: keyboardClaimKey)
+    }
+
+    static func clearKeyboardClaim() {
+        suite.removeObject(forKey: keyboardClaimKey)
+    }
+
     // MARK: - Keyboard Setup Report
 
     private static let onboardingAttemptIDKey = "onboardingSetupAttemptID"

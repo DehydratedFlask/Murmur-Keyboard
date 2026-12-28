@@ -34,6 +34,10 @@ struct DictateView: View {
 
                 if capture.recorder.isRecording {
                     CaptureControlsView(capture: capture)
+                    if capture.isShortcutCapture, !capture.isDictationFromKeyboard {
+                        Text("You can go back to your app. Run the shortcut again to finish.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                 } else if capture.isProcessing {
                     VStack(alignment: .leading, spacing: 14) {
                         HStack(spacing: 12) {
