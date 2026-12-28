@@ -297,7 +297,7 @@ final class ICloudSync: ObservableObject {
                     merged = mergeCollection(local: local, base: previous, remote: remote, limit: 250,
                                              name: { (item: PersonalDictionaryEntry) in Self.dictionaryName(item.phrase) },
                                              editedAt: { $0.editedAt.timeIntervalSince1970 },
-                                             visibleCount: { PersonalDictionary.visibleEntries($0).count })
+                                             visibleCount: { PersonalDictionary.visibleWordCount($0) })
                 }
                 guard preference.isValid(merged.value) else {
                     plan.oversized = true

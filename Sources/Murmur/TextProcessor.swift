@@ -158,10 +158,18 @@ enum PersonalDictionary {
             }
             return entry
         }
-        // A spelling this locale hides stays until the user deletes that spelling.
+        // Deleting or renaming a visible word also removes spellings this
+        // device treats as that same word, so the old spelling cannot reappear.
+        // A spelling hidden only because another visible word still folds to
+        // it, or because it fell past the visible cap, stays until deleted.
         let savedIDs = Set(cleaned.map(\.id))
+        let keptKeys = Set(cleaned.map { folded($0.phrase) })
+        let visibleKeys = Set(normalized(previousEntries).map { folded($0.phrase) })
         for old in previousEntries where !savedIDs.contains(old.id) && !visibleBefore.contains(old.id) {
-            cleaned.append(old)
+            let key = folded(clean(old.phrase))
+            if keptKeys.contains(key) || !visibleKeys.contains(key) {
+                cleaned.append(old)
+            }
         }
         persist(cleaned, in: defaults)
         return normalized(cleaned)
@@ -196,6 +204,17 @@ enum PersonalDictionary {
 
     static func visibleEntries(_ entries: [PersonalDictionaryEntry]) -> [PersonalDictionaryEntry] {
         normalized(entries)
+    }
+
+    /// Distinct words after this device's fold, without the 250-entry cap.
+    static func visibleWordCount(_ entries: [PersonalDictionaryEntry]) -> Int {
+        var seen = Set<String>()
+        for entry in entries {
+            let phrase = clean(entry.phrase)
+            guard !phrase.isEmpty else { continue }
+            seen.insert(folded(phrase))
+        }
+        return seen.count
     }
 
     private static func persist(_ entries: [PersonalDictionaryEntry], in defaults: UserDefaults) {
