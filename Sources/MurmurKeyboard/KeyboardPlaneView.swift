@@ -73,6 +73,8 @@ final class KeyboardPlaneView: UIView {
     private var caps: [MurmurKeyCapView] = []
     private var laidOutSize: CGSize = .zero
     private var presses: [ObjectIdentifier: Press] = [:]
+    /// A phone symbol was typed while other fingers were still down.
+    private var returnsToPhoneDigits = false
     /// UIKit's input mode list expects events from a control.
     private let globeButton = UIButton(type: .custom)
 
@@ -284,6 +286,7 @@ final class KeyboardPlaneView: UIView {
         case .toggleNumbers, .toggleSymbols:
             model.triggerLightHaptic()
             press.returnPage = model.page
+            returnsToPhoneDigits = false
             if key.action == .toggleNumbers { model.toggleNumbers() } else { model.toggleSymbols() }
             refreshFromModel()
             cap(for: key.action)?.setHighlighted(true)
@@ -411,7 +414,14 @@ final class KeyboardPlaneView: UIView {
         }
         currentCap(of: press)?.setHighlighted(false)
         if press.origin == .delete { model.stopContinuousDelete() }
-        if press.committed, case .character = press.origin { model.returnToPhoneDigits() }
+        if press.committed, case .character = press.origin, model.page == .phonePad(symbols: true) {
+            returnsToPhoneDigits = true
+        }
+        // Wait for every finger, so a held symbol never turns into a digit.
+        if returnsToPhoneDigits, presses.isEmpty {
+            returnsToPhoneDigits = false
+            model.returnToPhoneDigits()
+        }
         if press.trackpad != nil {
             press.trackpad = nil
             setTrackpadAppearance(false)

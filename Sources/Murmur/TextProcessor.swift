@@ -1091,6 +1091,9 @@ enum TranscriptCleanupService {
             "couldnt": "could not", "shouldnt": "should not",
             "wasnt": "was not", "werent": "were not", "havent": "have not",
             "hasnt": "has not", "hadnt": "had not", "aint": "not",
+            "mustnt": "must not", "neednt": "need not", "shant": "shall not",
+            "mightnt": "might not", "oughtnt": "ought not", "darent": "dare not",
+            "maynt": "may not",
             "im": "i am", "ive": "i have", "ill": "i will",
         ]
         return normalizedWords(in: result).map { bare[$0] ?? $0 }.joined(separator: " ")
@@ -1525,8 +1528,13 @@ enum DictationLayout {
             guard isListItem(line) else { return line }
             number += 1
             var item = body(line)
-            if keepsOrdinals {
-                item = item.replacingOccurrences(of: ordinal, with: "", options: .regularExpression)
+            if keepsOrdinals, let marker = item.range(of: ordinal, options: .regularExpression) {
+                // An ordinal the local layout kept is part of the item itself.
+                let spoken = normalizedStart(String(item[marker]))
+                let kept = normalizedStart(body(numbered[number - 1]))
+                if kept != spoken, !kept.hasPrefix(spoken + " ") {
+                    item.removeSubrange(marker)
+                }
             }
             return "\(number). " + capitalized(item)
         }.joined(separator: "\n")
