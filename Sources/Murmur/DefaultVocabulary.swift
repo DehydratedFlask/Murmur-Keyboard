@@ -55,6 +55,8 @@ struct DefaultVocabulary: Sendable {
         let avoid: [String]
         let versioned: Bool
         let dotted: Bool
+        /// Offsets of tokens joined to the previous one by an apostrophe, as in "what's app".
+        let contractions: Set<Int>
         let precededBy: Set<String>
         let followedBy: Set<String>
 
@@ -67,6 +69,8 @@ struct DefaultVocabulary: Sendable {
         /// Whether only spaces or a hyphen separate this token from the previous one.
         let joinsPrevious: Bool
         let followsDot: Bool
+        /// The detached "s" of a possessive or contraction.
+        let followsApostrophe: Bool
         let sentence: Int
     }
 
@@ -107,11 +111,13 @@ struct DefaultVocabulary: Sendable {
             var seen = Set<[String]>()
             func add(_ form: String, context: [String], avoid: [String], versioned: Bool,
                      precededBy: [String]? = nil, followedBy: [String]? = nil) {
-                let tokens = Self.keys(form)
+                let parts = Self.tokenize(form)
+                let tokens = parts.map(\.key)
                 guard let first = tokens.first, seen.insert(tokens).inserted else { return }
                 index[first, default: []].append(Pattern(
                     tokens: tokens, entry: number, context: context, avoid: avoid, versioned: versioned,
                     dotted: entry.term.contains(".") || (tokens.count > 1 && tokens.allSatisfy { $0.count == 1 }),
+                    contractions: Set(parts.indices.filter { parts[$0].followsApostrophe }),
                     precededBy: Set((precededBy ?? []).map { $0.lowercased() }),
                     followedBy: Set((followedBy ?? []).map { $0.lowercased() })
                 ))
@@ -164,7 +170,9 @@ struct DefaultVocabulary: Sendable {
         var position = 0
         while position < tokens.count {
             let key = tokens[position].key
-            if let pattern = index[key]?.first(where: { Self.matches($0.tokens, tokens, at: position, dotted: $0.dotted) }) {
+            if let pattern = index[key]?.first(where: {
+                Self.matches($0.tokens, tokens, at: position, dotted: $0.dotted, contractions: $0.contractions)
+            }) {
                 matches.append(Match(start: position, count: pattern.tokens.count, pattern: pattern, attached: nil))
                 position += pattern.tokens.count
                 continue
@@ -354,7 +362,9 @@ struct DefaultVocabulary: Sendable {
             let joins = !tokens.isEmpty && (gap == "-" || (!gap.isEmpty && gap.allSatisfy { $0 == " " || $0 == "\u{00A0}" }))
             let followsDot = !tokens.isEmpty && (gap == "." || gap == ". ")
             let key = normalize(text[start..<end])
-            tokens.append(Token(range: start..<end, key: key, joinsPrevious: joins, followsDot: followsDot, sentence: sentence))
+            let followsApostrophe = !tokens.isEmpty && key == "s" && (gap == "'" || gap == "’")
+            tokens.append(Token(range: start..<end, key: key, joinsPrevious: joins, followsDot: followsDot,
+                                followsApostrophe: followsApostrophe, sentence: sentence))
             previousEnd = end
             i = end
         }
@@ -370,11 +380,16 @@ struct DefaultVocabulary: Sendable {
 
     static func compact(_ form: String) -> String { keys(form).joined() }
 
-    private static func matches(_ pattern: [String], _ tokens: [Token], at start: Int, dotted: Bool = false) -> Bool {
+    private static func matches(_ pattern: [String], _ tokens: [Token], at start: Int, dotted: Bool = false,
+                                contractions: Set<Int> = []) -> Bool {
         guard start + pattern.count <= tokens.count else { return false }
         for offset in 1..<max(1, pattern.count) {
             let token = tokens[start + offset]
-            guard token.joinsPrevious || (dotted && token.followsDot), token.key == pattern[offset] else { return false }
+            guard token.key == pattern[offset] else { return false }
+            let joined = contractions.contains(offset)
+                ? token.followsApostrophe
+                : token.joinsPrevious || (dotted && token.followsDot)
+            guard joined else { return false }
         }
         return true
     }
@@ -386,6 +401,7 @@ struct DefaultVocabulary: Sendable {
     private static let quantityUnits: Set<String> = [
         "years", "year", "months", "weeks", "days", "hours", "minutes", "seconds", "times", "people",
         "percent", "dollars", "o'clock", "am", "pm", "miles", "feet", "kids", "children",
+        "hundred", "thousand", "million", "billion", "trillion", "dozen",
     ]
 
     private static func isVersion(_ key: String) -> Bool {
@@ -404,12 +420,26 @@ struct DefaultVocabulary: Sendable {
 
     /// Used only when the dictation language was auto-detected.
     private static func looksEnglish(_ text: String) -> Bool {
-        guard text.unicodeScalars.allSatisfy({ $0.isASCII || !CharacterSet.letters.contains($0) }) else { return false }
+        var accented = false
+        for scalar in text.unicodeScalars where !scalar.isASCII && CharacterSet.letters.contains(scalar) {
+            guard isLatin(scalar) else { return false }
+            accented = true
+        }
         let recognizer = NLLanguageRecognizer()
         recognizer.processString(text)
         let hypotheses = recognizer.languageHypotheses(withMaximum: 3)
-        guard let top = hypotheses.max(by: { $0.value < $1.value }) else { return true }
-        return top.key == .english || top.value < 0.6
+        guard let top = hypotheses.max(by: { $0.value < $1.value }) else { return !accented }
+        // Accented names and loanwords are fine once the text reads as English.
+        return top.key == .english || (!accented && top.value < 0.6)
+    }
+
+    private static func isLatin(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x00AA, 0x00BA, 0x00C0...0x024F, 0x0300...0x036F, 0x1E00...0x1EFF, 0x2C60...0x2C7F, 0xA720...0xA7FF, 0xFB00...0xFB06:
+            return true
+        default:
+            return false
+        }
     }
 
     private static func wordPattern(_ word: String) -> String {
