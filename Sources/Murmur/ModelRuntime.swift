@@ -296,10 +296,10 @@ extension TranscriptionService {
     convenience init() {
         self.init(
             runtime: NativeModelRuntime(),
-            defaultEngine: .defaultEngine(for: SharedDefaults.autoDetectLanguage ? nil : SharedDefaults.suite.stringArray(forKey: MurmurPreferences.selectedLanguagesKey)?.first)
+            defaultEngine: .defaultEngine(for: SharedDefaults.autoDetectLanguage ? nil : SharedDefaults.preferredLanguages.first),
+            publishSelection: DictationLanguage.publish
         ) { ready, progress in
             SharedDefaults.setModelReady(ready, progressText: progress)
         }
-        DictationLanguage.publish(selection)
     }
 }

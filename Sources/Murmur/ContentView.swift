@@ -957,6 +957,7 @@ struct SettingsView: View {
         .tint(murmurAccent)
         .murmurTabBarClearance()
         .onAppear { selectedLanguageCodes = MurmurPreferences.selectedLanguageCodes }
+        .onChange(of: transcriptionService.selectedEngine) { selectedLanguageCodes = MurmurPreferences.selectedLanguageCodes }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             selectedLanguageCodes = MurmurPreferences.selectedLanguageCodes
         }
@@ -971,7 +972,7 @@ private struct ModelSettingsView: View {
         List {
             Section {
                 ModelChoices(selection: transcriptionService.selection) { choice in
-                    transcriptionService.installAndPublish(choice)
+                    transcriptionService.install(choice)
                 }
 
                 if transcriptionService.isModelSwitchDeferred {
@@ -1696,6 +1697,7 @@ private struct SnippetsView: View {
 // MARK: - Language
 
 private struct LanguageView: View {
+    @EnvironmentObject private var transcription: TranscriptionService
     @AppStorage("dictationAutoDetectLanguage", store: SharedDefaults.suite) private var autoDetect = true
     @State private var selected: [String] = MurmurPreferences.selectedLanguageCodes
     @State private var search = ""
@@ -1754,9 +1756,7 @@ private struct LanguageView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             selected = MurmurPreferences.selectedLanguageCodes
         }
-        .onChange(of: selected) {
-            MurmurPreferences.selectedLanguageCodes = selected
-        }
+        .onChange(of: transcription.selectedEngine) { selected = MurmurPreferences.selectedLanguageCodes }
     }
 
     private func toggle(_ language: DictationLanguage) {
@@ -1767,6 +1767,7 @@ private struct LanguageView: View {
         } else {
             selected.append(language.code)
         }
+        MurmurPreferences.selectedLanguageCodes = selected
     }
 }
 

@@ -22,6 +22,7 @@ final class TranscriptionService: ObservableObject {
     }
 
     private let runtime: any ModelRuntimeBackend
+    private let publishSelection: @MainActor (ModelSelection) -> Void
     private let readinessChanged: @MainActor (Bool, String?) -> Void
     private var policy: ModelSchedulingPolicy<ModelSelection>
     private var activeSelection: ModelSelection?
@@ -35,15 +36,18 @@ final class TranscriptionService: ObservableObject {
     init(
         runtime: any ModelRuntimeBackend,
         defaultEngine: TranscriptionEngine = .moonshineSmall,
+        publishSelection: @escaping @MainActor (ModelSelection) -> Void = { _ in },
         readinessChanged: @escaping @MainActor (Bool, String?) -> Void = { _, _ in }
     ) {
         self.runtime = runtime
+        self.publishSelection = publishSelection
         self.readinessChanged = readinessChanged
         let engine = TranscriptionEngine.persisted ?? defaultEngine
         let model = WhisperModel.persisted ?? .tiny
         selectedEngine = engine
         selectedModel = model
         policy = ModelSchedulingPolicy(selection: ModelSelection(engine: engine, whisperModel: model))
+        publishSelection(selection)
         Task { [weak self, runtime] in
             let bytes = await runtime.cachedBytes()
             self?.cachedModelBytes = bytes
@@ -72,6 +76,7 @@ final class TranscriptionService: ObservableObject {
 
     private func selectionChanged() {
         policy.select(selection)
+        publishSelection(selection)
         wantsModelLoaded = true
         // During capture the old choice stays pinned through final recognition.
         // endCapture applies the latest choice, coalescing intermediate changes.
@@ -81,7 +86,7 @@ final class TranscriptionService: ObservableObject {
     /// Pin selection before starting capture. Keep the lease until final
     /// processing/cancellation has finished; nested recognition leases are safe.
     func beginCapture(defaultEngine: TranscriptionEngine? = nil) {
-        // A keyboard language change or a saved draft can require a different
+        // A saved draft can require a different
         // model. Never override a user choice or switch during a nested lease.
         if policy.captureCount == 0, let defaultEngine, selectedEngine != defaultEngine,
            TranscriptionEngine.persisted == nil {

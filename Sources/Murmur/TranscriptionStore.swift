@@ -515,8 +515,6 @@ struct DictationLanguage: Identifiable, Hashable, Sendable {
     static func publish(_ model: ModelSelection) {
         let languages = model.languageCodes.compactMap(named)
         SharedDefaults.languageNames = Dictionary(uniqueKeysWithValues: languages.map { ($0.code, $0.name) })
-        let selected = SharedDefaults.selectedLanguages
-        SharedDefaults.selectedLanguages = selected
     }
 
     private static let common: [DictationLanguage] = [

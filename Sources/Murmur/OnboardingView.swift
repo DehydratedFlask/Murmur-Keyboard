@@ -546,7 +546,7 @@ struct OnboardingView: View {
     private func goForward() {
         refreshSetupStatus()
         guard progress.canContinue else { return }
-        if progress.currentStep == .model, let chosenModel { transcription.installAndPublish(chosenModel) }
+        if progress.currentStep == .model, let chosenModel { transcription.install(chosenModel) }
 
         switch progress.currentStep {
         case .ready:

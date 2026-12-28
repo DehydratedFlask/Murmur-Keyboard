@@ -170,10 +170,16 @@ enum SharedDefaults {
         set { suite.set(newValue, forKey: "dictationAutoDetectLanguage") }
     }
 
+    // Filtering applies only to reads. Publishing a model must not replace
+    // the user's saved preferences with the current model's fallback.
+    static var preferredLanguages: [String] {
+        suite.stringArray(forKey: "dictationSelectedLanguages") ?? ["en"]
+    }
+
     static var selectedLanguages: [String] {
         get {
             let allowed = languageNames
-            let selected = (suite.stringArray(forKey: "dictationSelectedLanguages") ?? []).filter { allowed[$0] != nil }
+            let selected = preferredLanguages.filter { allowed[$0] != nil }
             return selected.isEmpty ? ["en"] : selected
         }
         set {

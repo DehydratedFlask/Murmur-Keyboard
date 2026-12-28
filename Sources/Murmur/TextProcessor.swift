@@ -666,7 +666,7 @@ enum TranscriptCleanupService {
     private static func codingPrompt(_ text: String) -> String {
         guard !TextProcessor.containsReservedMetadata(text) else { return "" }
         let items = text.replacingOccurrences(
-            of: #"(?i)[,;]?\s+(?:and\s+)?then\s+|(?<=[.!?。！？])\s+|;\s+"#,
+            of: #"(?i)(?<=[.!?。！？])\s+(?:then\s+)?|;\s+(?:then\s+)?"#,
             with: "\n", options: .regularExpression
         ).split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         guard let goal = items.first else { return "" }

@@ -3,6 +3,7 @@ import SwiftUI
 /// Focused capture surface; the coordinator owns work independently of navigation.
 struct DictateView: View {
     @ObservedObject var capture: CaptureCoordinator
+    @EnvironmentObject private var transcription: TranscriptionService
     let showHistory: () -> Void
     let showSettings: () -> Void
     @AppStorage("formattingSurface", store: SharedDefaults.suite) private var formatting = DictationSurface.automatic.rawValue
@@ -93,6 +94,10 @@ struct DictateView: View {
         .background(Color(.systemGroupedBackground))
         .murmurTabBarClearance()
         .onAppear { selectedLanguageCode = SharedDefaults.selectedLanguages.first ?? "en" }
+        .onChange(of: transcription.selectedEngine) { selectedLanguageCode = SharedDefaults.selectedLanguages.first ?? "en" }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+            selectedLanguageCode = SharedDefaults.selectedLanguages.first ?? "en"
+        }
     }
 
     private var captureOptions: some View {

@@ -53,13 +53,6 @@ struct ModelStatusView: View {
     }
 }
 
-extension TranscriptionService {
-    func installAndPublish(_ choice: ModelSelection) {
-        DictationLanguage.publish(choice)
-        install(choice)
-    }
-}
-
 struct ModelChoices: View {
     let selection: ModelSelection
     let select: (ModelSelection) -> Void
