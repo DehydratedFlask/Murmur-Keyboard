@@ -1043,9 +1043,8 @@ enum TranscriptCleanupService {
         }
 
         // An added negation reverses what the speaker said.
-        // A repeated negation in the source may be kept or collapsed.
-        let sourceNegations = negationSites(in: input, keepsRepeats: true)
-        let outputNegations = negationSites(in: output, keepsRepeats: false)
+        let sourceNegations = negationSites(in: input)
+        let outputNegations = negationSites(in: output)
         func shared(_ site: Int, _ other: Int) -> Int {
             let a = outputNegations[site], b = sourceNegations[other]
             guard a.word == b.word else { return 0 }
@@ -1138,7 +1137,7 @@ enum TranscriptCleanupService {
     }
 
     /// Finds each negation and the words around it, ignoring self-corrections and stutters.
-    private static func negationSites(in words: [String], keepsRepeats: Bool) -> [(word: String, context: Set<String>)] {
+    private static func negationSites(in words: [String]) -> [(word: String, context: Set<String>)] {
         let negations: Set<String> = ["no", "not", "never", "without"]
         var sites: [(word: String, context: Set<String>)] = []
         for (index, word) in words.enumerated() where negations.contains(word) {
@@ -1152,7 +1151,7 @@ enum TranscriptCleanupService {
                         && words[(begin - length)..<begin].elementsEqual(words[begin..<(begin + length)])
                 }
             }
-            if stutter, !keepsRepeats { continue }
+            if stutter { continue }
             let helpers: Set<String> = [
                 "do", "does", "did", "are", "was", "were", "be", "been", "am", "can", "could", "will",
                 "would", "should", "have", "has", "had", "must", "might", "may", "shall",
