@@ -9,6 +9,13 @@ enum KeyboardPage: Equatable, Sendable {
     case numberPad(decimal: Bool)
 }
 
+/// The shortcut keys Apple places beside the space bar for some fields.
+enum KeyboardBottomRow: Equatable, Sendable {
+    case standard
+    case webSearch
+    case email
+}
+
 enum KeyboardKeyAction: Hashable, Sendable {
     case letter(String)
     case character(String)
@@ -84,7 +91,8 @@ enum KeyboardLayout {
         page: KeyboardPage,
         size: CGSize,
         metrics: KeyboardMetrics,
-        showsGlobe: Bool = false
+        showsGlobe: Bool = false,
+        bottomRow: KeyboardBottomRow = .standard
     ) -> [KeyboardLayoutKey] {
         guard size.width > 0, size.height > 0 else { return [] }
         let grid = Grid(size: size, metrics: metrics)
@@ -92,7 +100,7 @@ enum KeyboardLayout {
         case .numberPad(let decimal):
             return numberPad(grid: grid, decimal: decimal, showsGlobe: showsGlobe)
         case .letters, .numbers, .symbols:
-            return fullKeyboard(page: page, grid: grid, metrics: metrics, showsGlobe: showsGlobe)
+            return fullKeyboard(page: page, grid: grid, metrics: metrics, showsGlobe: showsGlobe, bottomRow: bottomRow)
         }
     }
 
@@ -138,7 +146,8 @@ enum KeyboardLayout {
         page: KeyboardPage,
         grid: Grid,
         metrics: KeyboardMetrics,
-        showsGlobe: Bool
+        showsGlobe: Bool,
+        bottomRow: KeyboardBottomRow
     ) -> [KeyboardLayoutKey] {
         var keys: [KeyboardLayoutKey] = []
         let modifierSpan: CGFloat = 1.3
@@ -172,7 +181,6 @@ enum KeyboardLayout {
         }
         keys.append(grid.key(.delete, column: 10 - modifierSpan, span: modifierSpan, row: 2))
 
-        // Every text keyboard type shares this bottom row.
         let sideSpan: CGFloat = metrics.isCompact ? 2 : 2.5
         if showsGlobe {
             let half = sideSpan / 2
@@ -181,8 +189,28 @@ enum KeyboardLayout {
         } else {
             keys.append(grid.key(.toggleNumbers, column: 0, span: sideSpan, row: 3))
         }
-        keys.append(grid.key(.space, column: sideSpan, span: 10 - sideSpan * 2, row: 3))
-        keys.append(grid.key(.returnKey, column: 10 - sideSpan, span: sideSpan, row: 3))
+        var shortcuts: [(String, CGFloat)] = []
+        var returnSpan = sideSpan
+        switch bottomRow {
+        case .standard:
+            break
+        case .webSearch:
+            // Apple keeps the period on every page and narrows return to fit it.
+            shortcuts = [(".", metrics.isCompact ? 0.8 : 1)]
+            returnSpan = metrics.isCompact ? 1.4 : 1.75
+        case .email:
+            // The numbers and symbols pages already carry both characters.
+            if page == .letters {
+                shortcuts = [("@", sideSpan / 2), (".", sideSpan / 2)]
+            }
+        }
+        var column = 10 - returnSpan - shortcuts.reduce(0) { $0 + $1.1 }
+        keys.append(grid.key(.space, column: sideSpan, span: column - sideSpan, row: 3))
+        for (character, span) in shortcuts {
+            keys.append(grid.key(.character(character), column: column, span: span, row: 3))
+            column += span
+        }
+        keys.append(grid.key(.returnKey, column: 10 - returnSpan, span: returnSpan, row: 3))
         return keys
     }
 

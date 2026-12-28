@@ -120,6 +120,12 @@ struct KeyboardView: View {
                 }
                 suggestionButton(suggestion)
             }
+            // Undo stays in the leading slot however many alternatives follow.
+            if viewModel.suggestions.first?.kind == .revert {
+                ForEach(0..<max(0, 3 - viewModel.suggestions.count), id: \.self) { _ in
+                    Color.clear.frame(maxWidth: .infinity, maxHeight: dictationPillHeight)
+                }
+            }
         }
         .frame(maxWidth: .infinity)
     }
@@ -251,7 +257,7 @@ struct KeyboardView: View {
         return Button {
             viewModel.applySuggestion(suggestion)
         } label: {
-            Text(suggestion.kind == .literal ? "“\(suggestion.text)”" : suggestion.text)
+            suggestionTitle(suggestion)
                 .font(.system(size: isCompact ? 15 : 16, weight: isCorrection ? .medium : .regular))
                 .foregroundStyle(toolbarForeground)
                 .lineLimit(1)
@@ -271,9 +277,18 @@ struct KeyboardView: View {
         .accessibilityLabel(suggestionAccessibilityLabel(suggestion))
     }
 
+    private func suggestionTitle(_ suggestion: KeyboardSuggestion) -> Text {
+        switch suggestion.kind {
+        case .literal: return Text("“\(suggestion.text)”")
+        case .revert: return Text("\(suggestion.text) \(Image(systemName: "arrow.uturn.backward"))")
+        case .correction, .completion, .nextWord: return Text(suggestion.text)
+        }
+    }
+
     private func suggestionAccessibilityLabel(_ suggestion: KeyboardSuggestion) -> String {
         switch suggestion.kind {
         case .literal: return "Keep \(suggestion.text)"
+        case .revert: return "Undo correction and restore \(suggestion.text)"
         case .correction, .completion: return "Replace with \(suggestion.text)"
         case .nextWord: return "Insert \(suggestion.text)"
         }

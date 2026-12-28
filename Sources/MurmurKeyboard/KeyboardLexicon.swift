@@ -8,6 +8,7 @@ final class KeyboardLexicon: Sendable {
     private let bytes: [UInt8]
     private let offsets: [Int32]
     private let weights: [UInt8]
+    private let capitals: [Bool]
     /// The most frequent words, grouped by length, for wider searches.
     private let commonByLength: [[CommonEntry]]
 
@@ -22,6 +23,8 @@ final class KeyboardLexicon: Sendable {
         var bytes: [UInt8] = []
         var offsets: [Int32] = [0]
         var weights: [UInt8] = []
+        var capitals: [Bool] = []
+        capitals.reserveCapacity(data.count / 10)
         bytes.reserveCapacity(data.count)
         offsets.reserveCapacity(data.count / 10)
         weights.reserveCapacity(data.count / 10)
@@ -44,8 +47,10 @@ final class KeyboardLexicon: Sendable {
                     weight = weight * 10 + Int(raw[index] - 48)
                     index += 1
                 }
+                let capital = index + 1 < total && raw[index] == 32 && raw[index + 1] == 99
                 while index < total, raw[index] != 10 { index += 1 }
                 index += 1
+                capitals.append(capital)
                 bytes.append(contentsOf: raw[start..<end])
                 offsets.append(Int32(bytes.count))
                 weights.append(UInt8(clamping: weight))
@@ -54,6 +59,7 @@ final class KeyboardLexicon: Sendable {
         self.bytes = bytes
         self.offsets = offsets
         self.weights = weights
+        self.capitals = capitals
 
         var grouped = [[CommonEntry]](repeating: [], count: KeyboardTypingPolicy.maximumWordLength + 1)
         for entry in weights.indices where weights[entry] >= Self.commonWeight {
@@ -79,6 +85,11 @@ final class KeyboardLexicon: Sendable {
 
     func weight(at entry: Int) -> Int { Int(weights[entry]) }
 
+    /// Whether the word is a name or other proper noun.
+    func isCapitalized(at entry: Int) -> Bool { capitals[entry] }
+
+    func isCapitalized(_ word: String) -> Bool { entry(for: word).map(isCapitalized(at:)) ?? false }
+
     func length(at entry: Int) -> Int { Int(offsets[entry + 1] - offsets[entry]) }
 
     func entry(for word: String) -> Int? { entry(for: Array(word.utf8)) }
@@ -96,7 +107,7 @@ final class KeyboardLexicon: Sendable {
     /// Common words at most two edits away from `input`.
     func entries(withinTwoEditsOf input: [UInt8]) -> [Int] {
         let n = input.count
-        guard n >= 2 else { return [] }
+        guard n >= 2, n <= KeyboardTypingPolicy.maximumWordLength else { return [] }
         var letters: UInt32 = 0
         for byte in input { letters |= Self.bit(byte) }
         var result: [Int] = []

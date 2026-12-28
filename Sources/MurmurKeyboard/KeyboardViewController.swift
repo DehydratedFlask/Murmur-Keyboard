@@ -6,7 +6,7 @@ import SwiftUI
 private func murmurLexiconHandler(for model: KeyboardViewModel) -> @Sendable (UILexicon) -> Void {
     { [weak model] lexicon in
         Task { @MainActor in
-            let entries = lexicon.entries.prefix(KeyboardTypingPolicy.maximumVocabularyEntries)
+            let entries = lexicon.entries.prefix(KeyboardAutocorrector.vocabularyLimit)
                 .map { (input: $0.userInput, replacement: $0.documentText) }
             model?.applyVocabulary(entries)
         }
@@ -454,9 +454,8 @@ final class KeyboardViewModel: ObservableObject {
     private var layoutDocumentID: UUID?
     private var lastShiftTapTime: Date?
 
-    /// The autocorrection that a single delete press can still undo, exactly as
-    /// Apple's keyboard restores the word you actually typed.
-    private var lastCorrection: Correction?
+    private var composition = KeyboardComposition()
+    private var correctionHistory = KeyboardCorrectionHistory()
     /// What the press in progress typed, so a long press that opens the accent
     /// palette can take it back.
     private var lastPressCommit: KeyboardPressCommit?
@@ -579,6 +578,7 @@ final class KeyboardViewModel: ObservableObject {
 
         guard resetLayout else { return }
         hasTypedInField = false
+        correctionHistory.reset()
         switch newKeyboardType {
         case .numberPad, .phonePad, .asciiCapableNumberPad:
             show(.numberPad(decimal: false))
@@ -728,9 +728,9 @@ final class KeyboardViewModel: ObservableObject {
             (isUppercase || autocapitalizationType == .allCharacters)
                 ? text.uppercased()
                 : text.lowercased()
+        composition.type(textToInsert, before: proxyContextBefore())
         insertIntoProxy(textToInsert, fromKey: true)
         lastSpace = nil
-        lastCorrection = nil
 
         // Auto-unshift after typing a letter (unless caps lock)
         if isShifted &&
@@ -748,8 +748,8 @@ final class KeyboardViewModel: ObservableObject {
             autocorrectTrailingWord(in: snapshot)
             removeSuggestionSpace(in: snapshot)
         }
+        composition.type(character, before: proxyContextBefore())
         insertIntoProxy(character, fromKey: true)
-        lastCorrection = nil
         lastSpace = nil
         suggestionSpace = nil
         lastPressContext = nil
@@ -766,8 +766,7 @@ final class KeyboardViewModel: ObservableObject {
         deleteFromProxy(proxy)
     }
 
-    func insertAlternate(_ character: String, pressToken: UUID = UUID()) {
-        lastCorrection = nil
+    func insertAlternate(_ character: String, pressToken: UUID = UUID(), tap: KeyboardTap? = nil) {
         suggestionSpace = nil
         hasTypedInField = true
         // Resolve the case here instead of trusting the key's label: with the
@@ -780,6 +779,7 @@ final class KeyboardViewModel: ObservableObject {
             : isUppercase
         retractedPress = nil
         let resolved = uppercase ? character.uppercased() : character.lowercased()
+        composition.type(resolved, tap: tap, before: proxyContextBefore())
         insertIntoProxy(resolved, fromKey: true)
         lastSpace = nil
         lastPressContext = nil
@@ -807,6 +807,7 @@ final class KeyboardViewModel: ObservableObject {
         else { return false }
 
         for _ in 0..<committed.text.count { deleteFromProxy() }
+        composition.retract(committed.text)
         retractedPress = committed
         lastSpace = nil
         return true
@@ -815,11 +816,24 @@ final class KeyboardViewModel: ObservableObject {
     func deleteBackward() {
         lastPressCommit = nil
         lastPressContext = nil
-        if !revertLastCorrection() {
-            deleteFromProxy()
-        }
+        deleteCharacter()
         lastSpace = nil
         suggestionSpace = nil
+    }
+
+    private func deleteCharacter(_ proxy: UITextDocumentProxy? = nil) {
+        let before = proxyContextBefore(proxy) ?? ""
+        revisitCorrection(endingAt: before)
+        composition.delete(before: before)
+        if let last = before.last, !last.isLetter {
+            revisitCorrection(endingAt: String(before.dropLast()))
+        }
+        deleteFromProxy(proxy)
+    }
+
+    private func revisitCorrection(endingAt context: String) {
+        guard !composition.isComposing, let entry = correctionHistory.entry(endingAt: context) else { return }
+        composition.revisit(original: entry.original, replacement: entry.replacement, anchor: entry.anchor)
     }
 
     func insertSpace() {
@@ -834,8 +848,7 @@ final class KeyboardViewModel: ObservableObject {
         if let lastSpace, now.timeIntervalSince(lastSpace.date) < 0.6,
            lastSpace.context.matchesCaret(snapshot),
            canReplaceDoubleSpace(in: snapshot?.before ?? "") {
-            lastCorrection = nil
-            deleteFromProxy()
+                deleteFromProxy()
             insertIntoProxy(". ")
             self.lastSpace = nil
             autoCapitalize()
@@ -846,7 +859,6 @@ final class KeyboardViewModel: ObservableObject {
         insertIntoProxy(" ")
         let result = contextSnapshot()
         lastSpace = result.map { (now, $0) }
-        lastCorrection?.context = result
         autoCapitalize(context: result?.before ?? "")
     }
 
@@ -855,7 +867,6 @@ final class KeyboardViewModel: ObservableObject {
         lastPressContext = nil
         autocorrectTrailingWord(in: contextSnapshot())
         insertIntoProxy("\n")
-        lastCorrection = nil
         lastSpace = nil
         suggestionSpace = nil
         returnToLetters()
@@ -865,37 +876,38 @@ final class KeyboardViewModel: ObservableObject {
     // MARK: - Autocorrection
 
     // Apple's contract: a word is corrected when it is *committed* — space,
-    // punctuation or return — not while it is still being typed, and one press
-    // of delete puts the original spelling back. Everything runs on-device.
+    // punctuation or return — not while it is still being typed. Going back to
+    // a corrected word offers the original spelling, and a word the user went
+    // back to edit is left alone. Everything runs on-device.
 
-    private let autocorrector = KeyboardAutocorrector()
-    private var hasPreparedAutocorrection = false
+    /// Shared across controllers so kept spellings last for the whole process.
+    private static let sharedAutocorrector = KeyboardAutocorrector()
+    private static var hasPreparedAutocorrection = false
+    private var autocorrector: KeyboardAutocorrector { Self.sharedAutocorrector }
     private var hasRequestedVocabulary = false
     private var suggestionSpace: KeyboardSuggestionContext?
     private var hasTypedInField = false
     private var manualShiftContext: String?
 
     func prepareAutocorrection() {
-        guard !hasPreparedAutocorrection else { return }
-        hasPreparedAutocorrection = true
+        guard !Self.hasPreparedAutocorrection else { return }
+        Self.hasPreparedAutocorrection = true
         Task { @MainActor [weak self] in
-            let lexicon = await Task.detached(priority: .userInitiated) { () -> KeyboardLexicon? in
-                guard let url = Bundle(for: KeyboardViewController.self)
-                    .url(forResource: "KeyboardLexicon", withExtension: "txt"),
-                      let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
-                return KeyboardLexicon(data: data)
+            let loaded = await Task.detached(priority: .userInitiated) { () -> (KeyboardLexicon, KeyboardBigrams?)? in
+                let bundle = Bundle(for: KeyboardViewController.self)
+                func resource(_ name: String) -> Data? {
+                    bundle.url(forResource: name, withExtension: "txt").flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) }
+                }
+                guard let data = resource("KeyboardLexicon") else { return nil }
+                let lexicon = KeyboardLexicon(data: data)
+                let bigrams = resource("KeyboardBigrams").map { KeyboardBigrams(data: $0, lexicon: lexicon) }
+                return (lexicon, bigrams)
             }.value
-            guard let self else { return }
-            self.autocorrector.lexicon = lexicon
-            if self.textDocumentProxy != nil { self.refreshSuggestions() }
+            guard let (lexicon, bigrams) = loaded else { return }
+            Self.sharedAutocorrector.lexicon = lexicon
+            Self.sharedAutocorrector.bigrams = bigrams
+            if let self, self.textDocumentProxy != nil { self.refreshSuggestions() }
         }
-    }
-
-    private struct Correction {
-        let original: String
-        let replacement: String
-        let date: Date
-        var context: KeyboardSuggestionContext?
     }
 
     private static let punctuationCommittingWord: Set<String> = [
@@ -928,59 +940,36 @@ final class KeyboardViewModel: ObservableObject {
     }
 
     fileprivate func applyVocabulary(_ entries: [(input: String, replacement: String)]) {
-        autocorrector.policy = KeyboardTypingPolicy(vocabulary: entries)
+        autocorrector.setVocabulary(entries)
         invalidateSuggestions()
     }
 
     /// Replaces an obvious typo in the word before the caret.
     private func autocorrectTrailingWord(in snapshot: KeyboardSuggestionContext?) {
-        lastCorrection = nil
+        defer { composition.reset() }
 
         guard supportsCorrection,
               let proxy = textDocumentProxy,
               let snapshot, snapshot.selectedText == nil,
               let context = snapshot.before,
-              let word = KeyboardInputRules.correctableWord(before: context, after: snapshot.after),
-              let replacement = correction(for: word, in: context),
-              replacement != word
+              let word = KeyboardInputRules.correctableWord(before: context, after: snapshot.after)
         else { return }
 
+        let head = String(context.dropLast(word.count))
+        if let original = composition.revisitedOriginal, original.lowercased() == word.lowercased() {
+            autocorrector.reject(original)
+            correctionHistory.forget(after: head)
+            return
+        }
+        guard composition.allowsCorrection(of: word) else { return }
+        correctionHistory.forget(after: head)
+        guard let replacement = correction(for: word, in: context), replacement != word else {
+            autocorrector.remember(word)
+            return
+        }
+
         replace(word, with: replacement, in: proxy)
-        lastCorrection = Correction(
-            original: word,
-            replacement: replacement,
-            date: Date()
-        )
-    }
-
-    /// Apple lets a single press of delete take an autocorrection back: the
-    /// word returns to the spelling the user actually typed.
-    @discardableResult
-    private func revertLastCorrection() -> Bool {
-        guard let correction = lastCorrection else { return false }
-        lastCorrection = nil
-
-        guard Date().timeIntervalSince(correction.date) < 4,
-              let proxy = textDocumentProxy,
-              let expected = correction.context, expected.matchesCaret(contextSnapshot()),
-              let context = expected.before
-        else { return false }
-
-        let hasTrailingSpace = context.hasSuffix(" ")
-        let trimmed = hasTrailingSpace ? String(context.dropLast()) : context
-        guard trimmed.hasSuffix(correction.replacement) else { return false }
-
-        for _ in 0..<correction.replacement.count {
-            deleteFromProxy(proxy)
-        }
-        if hasTrailingSpace {
-            deleteFromProxy(proxy)
-        }
-        autocorrector.reject(correction.original)
-        insertIntoProxy(correction.original + (hasTrailingSpace ? " " : ""), proxy: proxy)
-        autoCapitalize()
-        refreshSuggestions()
-        return true
+        correctionHistory.record(original: word, replacement: replacement, before: head)
     }
 
     private func correction(for word: String, in context: String) -> String? {
@@ -988,7 +977,8 @@ final class KeyboardViewModel: ObservableObject {
             autocorrector.correction(
                 for: word,
                 previous: KeyboardInputRules.previousWord(before: context, excluding: word),
-                sentenceStart: KeyboardInputRules.startsSentence(String(context.dropLast(word.count)))
+                sentenceStart: KeyboardInputRules.startsSentence(String(context.dropLast(word.count))),
+                taps: composition.taps(for: word)
             )
         }
     }
@@ -1051,7 +1041,8 @@ final class KeyboardViewModel: ObservableObject {
         if showsHistory, historyLocation != snapshot { closeHistory() }
         if lastSpace?.context != snapshot { lastSpace = nil }
         if suggestionSpace != snapshot { suggestionSpace = nil }
-        if lastCorrection?.context != snapshot { lastCorrection = nil }
+        composition.observe(before: snapshot.before ?? "")
+        if snapshot.selectedText == nil { revisitCorrection(endingAt: snapshot.before ?? "") }
         guard let committed = lastPressCommit else { return }
         guard snapshot.selectedText == nil,
               committed.canRetract(token: committed.token, documentID: snapshot.documentID, context: snapshot.before ?? ""),
@@ -1070,7 +1061,7 @@ final class KeyboardViewModel: ObservableObject {
         retractedPress = nil
         lastPressCommit = nil
         lastPressContext = nil
-        lastCorrection = nil
+        composition.reset()
         lastSpace = nil
         suggestionSpace = nil
         manualShiftContext = nil
@@ -1104,10 +1095,21 @@ final class KeyboardViewModel: ObservableObject {
     private func predictions(for snapshot: KeyboardSuggestionContext) -> [KeyboardSuggestion] {
         let context = snapshot.before ?? ""
         if let word = KeyboardInputRules.correctableWord(before: context, after: snapshot.after) {
+            let composing = composition.allowsCorrection(of: word)
+                && composition.revisitedOriginal?.lowercased() != word.lowercased()
+            if !composition.isComposing, let entry = correctionHistory.entry(endingAt: context) {
+                return autocorrector.revertSuggestions(
+                    original: entry.original,
+                    replacement: entry.replacement,
+                    previous: KeyboardInputRules.previousWord(before: context, excluding: entry.replacement)
+                )
+            }
             return autocorrector.suggestions(
                 for: word,
                 previous: KeyboardInputRules.previousWord(before: context, excluding: word),
-                sentenceStart: KeyboardInputRules.startsSentence(String(context.dropLast(word.count)))
+                sentenceStart: KeyboardInputRules.startsSentence(String(context.dropLast(word.count))),
+                taps: composition.taps(for: word),
+                appliesCorrection: composing
             )
         }
         guard hasTypedInField, context.last == " " else { return [] }
@@ -1131,20 +1133,35 @@ final class KeyboardViewModel: ObservableObject {
         invalidateSuggestionContext()
         lastPressCommit = nil
         lastPressContext = nil
-        lastCorrection = nil
         hasTypedInField = true
         triggerLightHaptic()
 
         let context = expectedContext.before ?? ""
+        let wasComposing = composition.isComposing
+        composition.reset()
         switch suggestion.kind {
         case .nextWord:
             insertIntoProxy(suggestion.text, proxy: proxy)
+        case .revert:
+            guard let entry = correctionHistory.entry(endingAt: context) else { return }
+            correctionHistory.remove(entry)
+            autocorrector.reject(entry.original)
+            replace(entry.replacement, with: entry.original, in: proxy)
         case .literal, .correction, .completion:
-            guard let word = Self.trailingWord(in: context) else { return }
+            guard var word = Self.trailingWord(in: context) else { return }
+            if suggestion.kind == .completion, !wasComposing, let entry = correctionHistory.entry(endingAt: context) {
+                word = entry.replacement
+                correctionHistory.remove(entry)
+            }
             if suggestion.kind == .literal {
                 autocorrector.reject(word)
             } else if word != suggestion.text {
                 replace(word, with: suggestion.text, in: proxy)
+                if suggestion.kind == .correction {
+                    correctionHistory.record(
+                        original: word, replacement: suggestion.text, before: String(context.dropLast(word.count))
+                    )
+                }
             }
         }
         let followedBySpace = expectedContext.after?.first == " "
@@ -1213,9 +1230,7 @@ final class KeyboardViewModel: ObservableObject {
         lastPressCommit = nil
         lastPressContext = nil
         triggerMediumHaptic()
-        if !revertLastCorrection() {
-            deleteFromProxy()
-        }
+        deleteCharacter()
         lastSpace = nil
         suggestionSpace = nil
 
@@ -1237,7 +1252,7 @@ final class KeyboardViewModel: ObservableObject {
                     self.stopContinuousDelete()
                     return
                 }
-                self.deleteFromProxy(proxy)
+                self.deleteCharacter(proxy)
             }
         }
         RunLoop.main.add(timer, forMode: .common)

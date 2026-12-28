@@ -1,7 +1,34 @@
 KeyboardLexicon.txt is derived from the SymSpell English frequency dictionary
 (https://github.com/wolfgarbe/SymSpell), which intersects Google Books Ngram
 frequencies with SCOWL. The list was trimmed, extended with common modern
-words and contractions, and its frequencies were rescaled.
+words and contractions, and its frequencies were rescaled. Additional words,
+frequencies and capitalization flags come from the iikb English lexicon
+(https://github.com/AVGVSTVS96/iikb), built from SCOWL and Google Books Ngram
+English Fiction. KeyboardBigrams.txt is derived from the SymSpell English
+bigram dictionary.
+
+iikb
+MIT License
+
+Copyright (c) 2026 Bassim Shahidy
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 SymSpell
 MIT License

@@ -38,6 +38,14 @@ struct KeyboardPlaneConfiguration: Equatable {
         self.isCompact = isCompact
         keyboardType = model.keyboardType
     }
+
+    var bottomRow: KeyboardBottomRow {
+        switch keyboardType {
+        case .webSearch: return .webSearch
+        case .emailAddress: return .email
+        default: return .standard
+        }
+    }
 }
 
 struct KeyboardPlane: UIViewRepresentable {
@@ -74,6 +82,8 @@ final class KeyboardPlaneView: UIView {
         let start: CGPoint
         let token = UUID()
         var current: KeyboardKeyAction?
+        let originIndex: Int
+        var currentIndex: Int
         var currentStyle: KeyboardKeyStyle?
         var committed = false
         var slid = false
@@ -85,9 +95,11 @@ final class KeyboardPlaneView: UIView {
         var returnPage: KeyboardPage?
         var shiftWasOn = false
 
-        init(touch: UITouch, origin: KeyboardKeyAction, start: CGPoint) {
+        init(touch: UITouch, origin: KeyboardKeyAction, index: Int, start: CGPoint) {
             self.touch = touch
             self.origin = origin
+            originIndex = index
+            currentIndex = index
             self.start = start
             current = origin
         }
@@ -138,7 +150,8 @@ final class KeyboardPlaneView: UIView {
         self.configuration = configuration
         if previous?.page != configuration.page
             || previous?.showsGlobe != configuration.showsGlobe
-            || previous?.isCompact != configuration.isCompact {
+            || previous?.isCompact != configuration.isCompact
+            || previous?.bottomRow != configuration.bottomRow {
             rebuildKeys()
         }
         applyStyles()
@@ -172,7 +185,8 @@ final class KeyboardPlaneView: UIView {
             page: configuration.page,
             size: bounds.size,
             metrics: .metrics(compact: configuration.isCompact),
-            showsGlobe: configuration.showsGlobe
+            showsGlobe: configuration.showsGlobe,
+            bottomRow: configuration.bottomRow
         )
         while caps.count < keys.count {
             let cap = MurmurKeyCapView()
@@ -209,6 +223,15 @@ final class KeyboardPlaneView: UIView {
         return caps[index]
     }
 
+    /// The cap a press is on. A page can hold the same character twice.
+    private func currentCap(of press: Press) -> MurmurKeyCapView? {
+        guard let action = press.current else { return nil }
+        if keys.indices.contains(press.currentIndex), keys[press.currentIndex].action == action {
+            return caps[press.currentIndex]
+        }
+        return cap(for: action)
+    }
+
     private func index(at point: CGPoint) -> Int? {
         KeyboardLayout.nearestKey(to: point, in: keys)
     }
@@ -241,7 +264,7 @@ final class KeyboardPlaneView: UIView {
             finish(other)
         }
 
-        let press = Press(touch: touch, origin: key.action, start: point)
+        let press = Press(touch: touch, origin: key.action, index: index, start: point)
         press.currentStyle = style
         presses[ObjectIdentifier(touch)] = press
         caps[index].setHighlighted(true)
@@ -381,8 +404,12 @@ final class KeyboardPlaneView: UIView {
         press.holdTask?.cancel()
         press.holdTask = nil
         dismissOverlays(press)
-        cap(for: press.origin)?.setHighlighted(false)
-        cap(for: press.current)?.setHighlighted(false)
+        if keys.indices.contains(press.originIndex), keys[press.originIndex].action == press.origin {
+            caps[press.originIndex].setHighlighted(false)
+        } else {
+            cap(for: press.origin)?.setHighlighted(false)
+        }
+        currentCap(of: press)?.setHighlighted(false)
         if press.origin == .delete { model.stopContinuousDelete() }
         if press.trackpad != nil {
             press.trackpad = nil
@@ -394,9 +421,9 @@ final class KeyboardPlaneView: UIView {
 
     // MARK: - Characters
 
-    private func insert(_ text: String, for action: KeyboardKeyAction?, token: UUID) {
+    private func insert(_ text: String, for action: KeyboardKeyAction?, token: UUID, tap: KeyboardTap? = nil) {
         if case .letter = action {
-            model.insertAlternate(text, pressToken: token)
+            model.insertAlternate(text, pressToken: token, tap: tap)
         } else {
             model.insertCharacter(text, pressToken: token)
         }
@@ -406,10 +433,25 @@ final class KeyboardPlaneView: UIView {
         guard let text = style.insertText else { return }
         press.current = action
         press.currentStyle = style
-        insert(text, for: action, token: press.token)
+        insert(text, for: action, token: press.token, tap: press.slid ? nil : tap(for: press))
         press.committed = true
         showPopup(press, style: style)
         schedulePalette(press, style: style)
+    }
+
+    private func tap(for press: Press) -> KeyboardTap? {
+        guard case .letter(let letter) = press.current, let byte = letter.utf8.first,
+              keys.indices.contains(press.currentIndex), let configuration else { return nil }
+        let metrics = KeyboardMetrics.metrics(compact: configuration.isCompact)
+        let frame = keys[press.currentIndex].frame
+        let pitch = frame.width + metrics.keySpacing
+        let rowPitch = frame.height + metrics.rowSpacing
+        guard pitch > 0, rowPitch > 0 else { return nil }
+        return KeyboardTap(
+            letter: byte,
+            dx: Double((press.start.x - frame.midX) / pitch),
+            dy: Double((press.start.y - frame.midY) / rowPitch)
+        )
     }
 
     /// Sliding onto another character key moves the typed character there.
@@ -421,7 +463,7 @@ final class KeyboardPlaneView: UIView {
         let outside = !bounds.insetBy(dx: -24, dy: -40).contains(point)
         let targetIndex = outside ? nil : index(at: point)
         let target = targetIndex.map { keys[$0].action }
-        guard target != press.current else { return }
+        guard target != press.current || targetIndex != press.currentIndex else { return }
         // Wait until the finger is on the new cap, so jitter in a gap is ignored.
         if let targetIndex, !keys[targetIndex].frame.insetBy(dx: -2, dy: -4).contains(point) { return }
 
@@ -433,8 +475,9 @@ final class KeyboardPlaneView: UIView {
         press.holdTask?.cancel()
         press.holdTask = nil
         dismissOverlays(press)
-        cap(for: press.current)?.setHighlighted(false)
+        currentCap(of: press)?.setHighlighted(false)
         press.current = target
+        if let targetIndex { press.currentIndex = targetIndex }
 
         guard let targetIndex, let target else { return }
         switch target {
@@ -457,7 +500,7 @@ final class KeyboardPlaneView: UIView {
         default: isCharacter = false
         }
         let next: KeyboardKeyAction? = isCharacter ? target : nil
-        guard next != press.current || !press.slid else { return }
+        guard next != press.current || targetIndex != press.currentIndex || !press.slid else { return }
         if !press.slid {
             guard isCharacter, keys[targetIndex].frame.contains(point) else { return }
             press.slid = true
@@ -466,10 +509,11 @@ final class KeyboardPlaneView: UIView {
                 refreshFromModel()
             }
         }
-        cap(for: press.current)?.setHighlighted(false)
+        currentCap(of: press)?.setHighlighted(false)
         press.popup?.removeFromSuperview()
         press.popup = nil
         press.current = next
+        press.currentIndex = targetIndex
         press.currentStyle = next == nil ? nil : caps[targetIndex].style
         if let style = press.currentStyle {
             caps[targetIndex].setHighlighted(true)
@@ -531,7 +575,7 @@ final class KeyboardPlaneView: UIView {
     // MARK: - Overlays
 
     private func showPopup(_ press: Press, style: KeyboardKeyStyle) {
-        guard style.showsPopup, !style.title.isEmpty, let cap = cap(for: press.current) else { return }
+        guard style.showsPopup, !style.title.isEmpty, let cap = currentCap(of: press) else { return }
         let popup = press.popup ?? KeyPopupView()
         popup.configure(text: style.title, glyphColor: style.glyphColor, isDarkMode: style.isDarkMode)
         press.popup = popup
@@ -560,7 +604,7 @@ final class KeyboardPlaneView: UIView {
 
     private func showPalette(_ press: Press) {
         guard presses[ObjectIdentifier(press.touch)] === press, press.palette == nil,
-              let style = press.currentStyle, let cap = cap(for: press.current) else { return }
+              let style = press.currentStyle, let cap = currentCap(of: press) else { return }
         let host = overlayHost()
         let keyFrame = host.convert(cap.bounds, from: cap)
         let layout = KeyboardPaletteLayout.make(
@@ -685,7 +729,8 @@ final class KeyboardPlaneView: UIView {
                 accessibilityHint: "Touch and hold, then drag to move the cursor."
             )
         case .returnKey:
-            let key = Self.returnKey(c.returnKeyType)
+            let type: UIReturnKeyType = c.keyboardType == .webSearch && c.returnKeyType == .default ? .go : c.returnKeyType
+            let key = Self.returnKey(type)
             let accent = UIColor(red: 0.39, green: 0.28, blue: 0.95, alpha: 1)
             let prominent = key.prominent && c.returnKeyEnabled
             return KeyboardKeyStyle(

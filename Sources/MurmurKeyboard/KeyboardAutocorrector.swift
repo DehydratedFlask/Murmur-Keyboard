@@ -8,6 +8,8 @@ struct KeyboardSuggestion: Equatable, Sendable {
         case correction
         case completion
         case nextWord
+        /// The spelling an autocorrection replaced.
+        case revert
     }
 
     let text: String
@@ -16,9 +18,9 @@ struct KeyboardSuggestion: Equatable, Sendable {
 
 /// On-device autocorrection and prediction.
 ///
-/// Exact corrections and the user's own vocabulary win first. Unknown words
-/// are then matched against a bundled frequency-weighted lexicon using a
-/// keyboard-aware edit distance.
+/// Exact corrections and the user's own vocabulary win first. Other words are
+/// matched against a bundled frequency-weighted lexicon using a keyboard-aware
+/// edit distance, where the taps landed, and the word before.
 @MainActor
 final class KeyboardAutocorrector {
     var policy = KeyboardTypingPolicy() {
@@ -27,38 +29,112 @@ final class KeyboardAutocorrector {
     var lexicon: KeyboardLexicon? {
         didSet { clearCache() }
     }
+    var bigrams: KeyboardBigrams? {
+        didSet { clearCache() }
+    }
 
-    private var rejected: Set<String> = []
+    private var rejected: [String] = []
+    private var rejectedSet: Set<String> = []
+    /// Unknown words the user kept typing as they are.
+    private var kept: [String: Int] = [:]
+    private var names: [String: String] = [:]
+    private var sortedNames: [String] = []
+    private var replacements: [String: String] = [:]
     private var cache: [String: String?] = [:]
-    private var lastCandidates: (key: String, value: [Candidate])?
+    private var lastCandidates: (key: String, taps: [KeyboardTap?]?, value: [Candidate])?
+
+    static let rejectionLimit = 300
 
     /// Stops correcting a word the user chose to keep.
     func reject(_ word: String) {
-        if rejected.count >= 200 { rejected.removeAll() }
-        rejected.insert(word.lowercased())
+        let lower = word.lowercased()
+        guard !lower.isEmpty, rejectedSet.insert(lower).inserted else { return }
+        rejected.append(lower)
+        if rejected.count > Self.rejectionLimit {
+            rejectedSet.remove(rejected.removeFirst())
+        }
         clearCache()
     }
+
+    func isRejected(_ word: String) -> Bool { rejectedSet.contains(word.lowercased()) }
+
+    /// Counts a word the user committed unchanged. An unknown word typed this
+    /// way more than once is treated as the user's own.
+    func remember(_ word: String) {
+        let lower = word.lowercased()
+        guard lower.count >= 3, let lexicon, !lexicon.contains(lower), !rejectedSet.contains(lower) else { return }
+        if kept.count >= 400, kept[lower] == nil { kept.removeAll() }
+        kept[lower, default: 0] += 1
+        if kept[lower] == 2 { clearCache() }
+    }
+
+    /// Takes the user's text replacements and contact names from the system
+    /// lexicon.
+    func setVocabulary(_ entries: [(input: String, replacement: String)]) {
+        policy = KeyboardTypingPolicy()
+        names = [:]
+        replacements = [:]
+        for entry in entries.prefix(Self.vocabularyLimit) {
+            let input = entry.input
+            let output = entry.replacement
+            guard KeyboardTypingPolicy.trailingWord(in: input) == input, !output.isEmpty, output.count <= 200 else { continue }
+            let key = input.lowercased()
+            if output.lowercased() == key {
+                if names[key] == nil { names[key] = output }
+            } else if replacements[key] == nil {
+                replacements[key] = output
+            }
+        }
+        sortedNames = names.keys.sorted()
+        clearCache()
+    }
+
+    nonisolated static let vocabularyLimit = 4_000
 
     private func clearCache() {
         cache.removeAll()
         lastCandidates = nil
     }
 
-
     // MARK: - Correction
 
-    func correction(for word: String, previous: String? = nil, sentenceStart: Bool = false) -> String? {
+    func correction(
+        for word: String,
+        previous: String? = nil,
+        sentenceStart: Bool = false,
+        taps: [KeyboardTap?]? = nil
+    ) -> String? {
         let lower = word.lowercased()
-        guard !rejected.contains(lower) else { return nil }
+        guard !rejectedSet.contains(lower) else { return nil }
         let key = "\(word)\u{1}\(previous?.lowercased() ?? "")\u{1}\(sentenceStart)"
-        if let cached = cache[key] { return cached }
-        let result = computeCorrection(for: word, lower: lower, previous: previous?.lowercased(), sentenceStart: sentenceStart)
-        if cache.count >= 256 { cache.removeAll() }
-        cache[key] = .some(result)
+        if taps == nil, let cached = cache[key] { return cached }
+        let result = computeCorrection(
+            for: word, lower: lower, previous: previous?.lowercased(), sentenceStart: sentenceStart, taps: taps
+        )
+        if taps == nil {
+            if cache.count >= 256 { cache.removeAll() }
+            cache[key] = .some(result)
+        }
         return result
     }
 
-    private func computeCorrection(for word: String, lower: String, previous: String?, sentenceStart: Bool) -> String? {
+    private func computeCorrection(
+        for word: String, lower: String, previous: String?, sentenceStart: Bool, taps: [KeyboardTap?]?
+    ) -> String? {
+        if let replacement = replacements[lower] {
+            let cased = KeyboardInputRules.applyCase(of: word, to: replacement)
+            return cased == word ? nil : cased
+        }
+        if let name = names[lower], lower != "i" {
+            guard let lexicon else { return nil }
+            if let entry = lexicon.entry(for: lower), !lexicon.isCapitalized(at: entry) {
+                // Contacts include everyday words, which stay as typed.
+                if Self.properNouns[lower] == nil { return nil }
+            } else {
+                guard word == lower, name != lower, name.first?.isUppercase == true else { return nil }
+                return name
+            }
+        }
         if let exact = policy.correction(for: word) { return exact }
         guard !policy.isUserWord(word), word.unicodeScalars.allSatisfy(\.isASCII),
               !word.dropFirst().contains(where: \.isUppercase)
@@ -67,58 +143,162 @@ final class KeyboardAutocorrector {
             return KeyboardInputRules.applyCase(of: word, to: fixed)
         }
         if word == lower, let cased = Self.properNouns[lower] { return cased }
-        guard let lexicon, word.count >= 3, word.count <= KeyboardTypingPolicy.maximumWordLength else { return nil }
+        guard let lexicon, word.count >= 2, word.count <= KeyboardTypingPolicy.maximumWordLength else { return nil }
+        if kept[lower, default: 0] >= 2 { return nil }
 
         // A capitalized word mid-sentence is likely a name.
         let capitalized = word.first?.isUppercase == true
         if capitalized && !sentenceStart { return nil }
         guard lower.utf8.allSatisfy({ $0 >= 97 && $0 <= 122 }) else { return nil }
 
+        let context = Context(previous: previous, lexicon: lexicon, bigrams: bigrams)
         if let entry = lexicon.entry(for: lower) {
-            // Only an obscure short word gives way to a very common neighbor.
-            guard lexicon.weight(at: entry) < 15, word.count <= 5 else { return nil }
-            guard let best = rankedCandidates(for: lower, previous: previous, lexicon: lexicon).first,
-                  best.cost <= 0.7, best.weight >= 120 else { return nil }
-            return KeyboardInputRules.applyCase(of: word, to: Self.display(best.word))
+            return realWordCorrection(word: word, lower: lower, entry: entry, context: context, taps: taps, lexicon: lexicon)
+        }
+        if word.count == 2 {
+            return shortCorrection(word: word, lower: lower, context: context, taps: taps, lexicon: lexicon)
         }
 
-        let candidates = rankedCandidates(for: lower, previous: previous, lexicon: lexicon)
-        guard let best = candidates.first else { return nil }
-        guard best.cost <= Self.maximumCost(for: word.count), best.weight >= 50 else { return nil }
+        let candidates = rankedCandidates(for: lower, previous: previous, taps: taps, lexicon: lexicon)
+        let plausible = candidates.filter { isPlausible($0, length: word.count) }
+        if let split = splitCorrection(for: lower, context: context, taps: taps, lexicon: lexicon) {
+            let rival = plausible.first
+            let droppedPronoun = rival.map { lower == "i" + $0.word || lower == "a" + $0.word } ?? false
+            if droppedPronoun || split.score > (rival?.score ?? -.infinity) + 2.5 {
+                return KeyboardInputRules.applyCase(of: word, to: split.text)
+            }
+        }
+        guard let best = plausible.first else { return nil }
+        if plausible.count > 1, best.score - plausible[1].score < 0.1, best.cost > 1 { return nil }
+        return KeyboardInputRules.applyCase(of: word, to: display(best.word))
+    }
+
+    private func isPlausible(_ best: Candidate, length: Int) -> Bool {
+        guard best.cost <= Self.maximumCost(for: length) + min(best.lift, 2) * 0.1 else { return false }
+        let minimumWeight: Int
+        switch length {
+        case ...3: minimumWeight = 100
+        case 4: minimumWeight = 60
+        case 5...6: minimumWeight = 45
+        default: minimumWeight = 25
+        }
+        guard Double(best.weight) + best.lift * 14 >= Double(minimumWeight) else { return false }
         // Distant guesses need a common word behind them.
-        if best.cost > 1.2, best.weight < 95 { return nil }
-        if word.count <= 3, best.weight < 100 { return nil }
-        if best.word.count < 3, word.count > 2 { return nil }
-        if candidates.count > 1, best.score - candidates[1].score < 0.1, best.cost > 1 { return nil }
-        return KeyboardInputRules.applyCase(of: word, to: Self.display(best.word))
+        if best.cost > 1.2, Double(best.weight) + best.lift * 14 < (length >= 8 ? 60 : 95) { return false }
+        if best.word.count < 3, length > 3 { return false }
+        if best.word.count < 2 { return false }
+        return true
+    }
+
+    /// Two-letter fragments are corrected only when the word before strongly
+    /// expects the result.
+    private func shortCorrection(
+        word: String, lower: String, context: Context, taps: [KeyboardTap?]?, lexicon: KeyboardLexicon
+    ) -> String? {
+        guard context.isKnown else { return nil }
+        let input = Array(lower.utf8)
+        var best: Candidate?
+        for (entry, lift) in context.lifts where lift >= 1.5 {
+            let length = lexicon.length(at: entry)
+            guard length == 3, lexicon.weight(at: entry) >= 120 else { continue }
+            let candidate = lexicon.word(at: entry)
+            guard !Self.hidden.contains(candidate) else { continue }
+            let cost = Self.editCost(from: input, to: Array(candidate.utf8), taps: taps)
+            guard cost <= 0.95 else { continue }
+            let weight = lexicon.weight(at: entry)
+            let score = Double(weight) / 14 + lift - cost * Self.costScale
+            if score > (best?.score ?? -.infinity) {
+                best = Candidate(word: candidate, cost: cost, weight: weight, lift: lift, score: score)
+            }
+        }
+        return best.map { KeyboardInputRules.applyCase(of: word, to: display($0.word)) }
+    }
+
+    /// A real word gives way only to a much likelier neighbor that the taps or
+    /// the word before support.
+    private func realWordCorrection(
+        word: String, lower: String, entry: Int, context: Context, taps: [KeyboardTap?]?, lexicon: KeyboardLexicon
+    ) -> String? {
+        let weight = lexicon.weight(at: entry)
+        guard word.count >= 3, weight < 70, !Self.hidden.contains(lower) else { return nil }
+        let ownLift = context.lift(of: entry)
+        guard ownLift < 1 else { return nil }
+        let candidates = rankedCandidates(for: lower, previous: context.previous, taps: taps, lexicon: lexicon)
+        guard let best = candidates.first(where: { $0.cost <= 0.95 }), best.weight >= 120 else { return nil }
+        // Inflections such as "nicer" are deliberate.
+        guard !lower.hasPrefix(best.word), !best.word.hasPrefix(lower) || best.lift >= 1.5 else { return nil }
+        let literal = Double(weight) / 14 + ownLift
+        let margin = best.score - literal
+        if weight < 30, word.count <= 5, best.weight >= 130 { return KeyboardInputRules.applyCase(of: word, to: display(best.word)) }
+        let supported = best.lift >= 1.2 || best.cost <= 0.45
+        guard supported, word.count <= 6, margin >= 2.5 else { return nil }
+        return KeyboardInputRules.applyCase(of: word, to: display(best.word))
     }
 
     private static func maximumCost(for length: Int) -> Double {
         switch length {
-        case 3: return 0.95
-        case 4: return 1.1
-        case 5...6: return 1.4
-        default: return 1.9
+        case 3: return 1.05
+        case 4: return 1.15
+        case 5...6: return 1.45
+        default: return 1.95
         }
     }
+
+    private static let costScale = 5.0
 
     private struct Candidate {
         let word: String
         let cost: Double
         let weight: Int
+        let lift: Double
         let score: Double
     }
 
-    private func rankedCandidates(for word: String, previous: String?, lexicon: KeyboardLexicon) -> [Candidate] {
+    /// The words expected after the previous one.
+    private struct Context {
+        let previous: String?
+        let lifts: [Int: Double]
+
+        var isKnown: Bool { !lifts.isEmpty }
+
+        init(previous: String?, lexicon: KeyboardLexicon, bigrams: KeyboardBigrams?) {
+            self.previous = previous
+            var lifts: [Int: Double] = [:]
+            if let previous {
+                if let bigrams, let entry = lexicon.entry(for: previous) {
+                    for follower in bigrams.followers(of: entry) {
+                        lifts[Int(follower.entry)] = min(Double(follower.lift) / 14, 4) * 0.8
+                    }
+                }
+                if let table = KeyboardNextWords.table[previous] {
+                    for (rank, next) in table.enumerated() {
+                        guard let entry = lexicon.entry(for: next.lowercased()) else { continue }
+                        lifts[entry] = max(lifts[entry] ?? 0, 2.2 - Double(rank) * 0.3)
+                    }
+                }
+            }
+            self.lifts = lifts
+        }
+
+        func lift(of entry: Int) -> Double { lifts[entry] ?? 0 }
+    }
+
+    private func rankedCandidates(
+        for word: String, previous: String?, taps: [KeyboardTap?]?, lexicon: KeyboardLexicon
+    ) -> [Candidate] {
         let key = "\(word)\u{1}\(previous ?? "")"
-        if let lastCandidates, lastCandidates.key == key { return lastCandidates.value }
-        let value = computeCandidates(for: word, previous: previous, lexicon: lexicon)
-        lastCandidates = (key, value)
+        if let lastCandidates, lastCandidates.key == key, lastCandidates.taps == taps { return lastCandidates.value }
+        let value = computeCandidates(for: word, previous: previous, taps: taps, lexicon: lexicon)
+        lastCandidates = (key, taps, value)
         return value
     }
 
-    private func computeCandidates(for word: String, previous: String?, lexicon: KeyboardLexicon) -> [Candidate] {
+    private func computeCandidates(
+        for word: String, previous: String?, taps: [KeyboardTap?]?, lexicon: KeyboardLexicon
+    ) -> [Candidate] {
         let input = Array(word.utf8)
+        guard !input.isEmpty, input.count <= KeyboardTypingPolicy.maximumWordLength else { return [] }
+        let context = Context(previous: previous, lexicon: lexicon, bigrams: bigrams)
         var found = Set<Int>()
         Self.forEachNeighbor(of: input) { neighbor in
             if let entry = lexicon.entry(for: neighbor) { found.insert(entry) }
@@ -126,28 +306,107 @@ final class KeyboardAutocorrector {
         if input.count >= 5, !found.contains(where: { lexicon.weight(at: $0) >= 90 }) {
             for entry in lexicon.entries(withinTwoEditsOf: input) { found.insert(entry) }
         }
+        for (entry, lift) in context.lifts where lift >= 1 && abs(lexicon.length(at: entry) - input.count) <= 1 {
+            found.insert(entry)
+        }
 
-        let followers = previous.flatMap { KeyboardNextWords.table[$0] } ?? []
         var candidates: [Candidate] = []
         candidates.reserveCapacity(found.count)
         for entry in found {
             let candidate = lexicon.word(at: entry)
             guard candidate != word, !Self.hidden.contains(candidate) else { continue }
             let weight = lexicon.weight(at: entry)
-            let cost = Self.editCost(from: input, to: Array(candidate.utf8))
-            var score = Double(weight) / 14 - cost * 3.2
-            if followers.contains(where: { $0.lowercased() == candidate }) { score += 1.5 }
-            candidates.append(Candidate(word: candidate, cost: cost, weight: weight, score: score))
+            let cost = Self.editCost(from: input, to: Array(candidate.utf8), taps: taps)
+            guard cost <= 2.4 else { continue }
+            let lift = context.lift(of: entry)
+            var score = Double(weight) / 14 + lift - cost * Self.costScale
+            if lexicon.isCapitalized(at: entry) { score -= 0.6 }
+            candidates.append(Candidate(word: candidate, cost: cost, weight: weight, lift: lift, score: score))
+        }
+        for key in sortedNames where abs(key.utf8.count - input.count) <= 1 && key.utf8.first == input.first {
+            guard key != word, lexicon.entry(for: key) == nil, key.unicodeScalars.allSatisfy(\.isASCII) else { continue }
+            let cost = Self.editCost(from: input, to: Array(key.utf8), taps: taps)
+            guard cost <= 1 else { continue }
+            candidates.append(Candidate(word: key, cost: cost, weight: 100, lift: 0, score: 100 / 14 - cost * Self.costScale))
         }
         candidates.sort { $0.score == $1.score ? $0.word < $1.word : $0.score > $1.score }
         return candidates
     }
 
+    // MARK: - Missed spaces
+
+    /// Two words typed without the space between them, or with a key above the
+    /// space bar in its place.
+    private func splitCorrection(
+        for word: String, context: Context, taps: [KeyboardTap?]?, lexicon: KeyboardLexicon
+    ) -> (text: String, score: Double)? {
+        let input = Array(word.utf8)
+        guard input.count >= 4 else { return nil }
+        var best: (text: String, score: Double)?
+
+        func part(_ range: Range<Int>) -> (entry: Int, word: String)? {
+            let bytes = Array(input[range])
+            guard let entry = lexicon.entry(for: bytes), lexicon.weight(at: entry) >= 100 else { return nil }
+            let text = lexicon.word(at: entry)
+            guard !Self.hidden.contains(text), !lexicon.isCapitalized(at: entry) else { return nil }
+            if bytes.count == 1, text != "a", text != "i" { return nil }
+            if bytes.count == 2, lexicon.weight(at: entry) < 140 { return nil }
+            return (entry, text)
+        }
+
+        func consider(_ cut: Int, skip: Int, cost: Double) {
+            guard let left = part(0..<cut), let right = part((cut + skip)..<input.count) else { return }
+            let between = pairLift(left, right)
+            guard between >= (input.count == 4 ? 1.5 : 0.8) else { return }
+            let score = Double(lexicon.weight(at: left.entry)) / 14 + context.lift(of: left.entry)
+                + (Double(lexicon.weight(at: right.entry)) / 14 - 8) * 0.5 + between - cost * Self.costScale
+            if score > (best?.score ?? -.infinity) {
+                best = (display(left.word) + " " + display(right.word), score)
+            }
+        }
+
+        for cut in 1..<input.count {
+            consider(cut, skip: 0, cost: 1.1)
+            if cut + 1 < input.count, Self.aboveSpace.contains(input[cut]) {
+                let tap = taps?[cut]
+                let low = (tap?.dy ?? 0) > 0.2
+                consider(cut, skip: 1, cost: low ? 0.8 : 1.2)
+            }
+        }
+        return best
+    }
+
+    private func pairLift(_ left: (entry: Int, word: String), _ right: (entry: Int, word: String)) -> Double {
+        var lift = 0.0
+        if let follower = bigrams?.followers(of: left.entry).first(where: { Int($0.entry) == right.entry }) {
+            lift = min(Double(follower.lift) / 14, 4) * 0.8
+        }
+        if let rank = KeyboardNextWords.table[left.word]?.firstIndex(where: { $0.lowercased() == right.word }) {
+            lift = max(lift, 2.2 - Double(rank) * 0.3)
+        }
+        if left.word == "i", Self.pronounVerbs.contains(right.word) { lift = max(lift, 2) }
+        return lift
+    }
+
+    private static let pronounVerbs: Set<String> = [
+        "am", "was", "have", "had", "want", "need", "know", "think", "love", "like", "will", "would",
+        "can", "could", "should", "did", "do", "got", "get", "feel", "hope", "mean", "guess", "saw",
+        "see", "went", "go", "miss", "hate", "said", "say", "just", "really", "also", "still",
+    ]
+
+    private static let aboveSpace: Set<UInt8> = Set("cvbnm".utf8)
+
     // MARK: - Suggestions
 
-    func suggestions(for word: String, previous: String? = nil, sentenceStart: Bool = false) -> [KeyboardSuggestion] {
+    func suggestions(
+        for word: String,
+        previous: String? = nil,
+        sentenceStart: Bool = false,
+        taps: [KeyboardTap?]? = nil,
+        appliesCorrection: Bool = true
+    ) -> [KeyboardSuggestion] {
         let lower = word.lowercased()
-        let fix = correction(for: word, previous: previous, sentenceStart: sentenceStart)
+        let fix = correction(for: word, previous: previous, sentenceStart: sentenceStart, taps: taps)
         var result = [KeyboardSuggestion(text: word, kind: .literal)]
         var seen: Set<String> = [lower]
 
@@ -158,58 +417,133 @@ final class KeyboardAutocorrector {
         }
 
         if let fix {
-            result.append(KeyboardSuggestion(text: fix, kind: .correction))
+            result.append(KeyboardSuggestion(text: fix, kind: appliesCorrection ? .correction : .completion))
             seen.insert(fix.lowercased())
         }
         guard let lexicon else { return fix == nil ? [] : result }
 
-        if let previous = previous?.lowercased(), let followers = KeyboardNextWords.table[previous] {
-            for follower in followers where follower.lowercased().hasPrefix(lower) && follower.count > word.count {
-                add(KeyboardInputRules.applyCase(of: word, to: follower), .completion)
-            }
+        let context = Context(previous: previous?.lowercased(), lexicon: lexicon, bigrams: bigrams)
+        var completions: [(word: String, score: Double)] = []
+        var pooled = Set<Int>()
+        for (entry, lift) in context.lifts {
+            let completion = lexicon.word(at: entry)
+            guard completion.count > lower.count, completion.hasPrefix(lower), !Self.hidden.contains(completion) else { continue }
+            pooled.insert(entry)
+            completions.append((completion, Double(lexicon.weight(at: entry)) / 14 + lift * 1.3))
         }
-        for entry in lexicon.completions(of: lower, limit: 6) {
+        for entry in lexicon.completions(of: lower, limit: 6) where !pooled.contains(entry) {
             let completion = lexicon.word(at: entry)
             guard lexicon.weight(at: entry) >= 60, !Self.hidden.contains(completion) else { continue }
-            add(KeyboardInputRules.applyCase(of: word, to: Self.display(completion)), .completion)
+            let penalty = lexicon.isCapitalized(at: entry) ? 0.8 : 0
+            completions.append((completion, Double(lexicon.weight(at: entry)) / 14 - penalty))
+        }
+        for key in namesStarting(with: lower) where lexicon.entry(for: key) == nil {
+            completions.append((key, 90 / 14))
+        }
+        completions.sort { $0.score == $1.score ? $0.word < $1.word : $0.score > $1.score }
+        for completion in completions {
+            add(KeyboardInputRules.applyCase(of: word, to: display(completion.word)), .completion)
         }
         if result.count < 3, word.count >= 3, word.unicodeScalars.allSatisfy(\.isASCII),
            fix != nil || !lexicon.contains(lower) {
-            for candidate in rankedCandidates(for: lower, previous: previous?.lowercased(), lexicon: lexicon).prefix(4)
+            for candidate in rankedCandidates(for: lower, previous: previous?.lowercased(), taps: taps, lexicon: lexicon).prefix(4)
             where candidate.cost <= 1.2 && candidate.weight >= 90 {
-                add(KeyboardInputRules.applyCase(of: word, to: Self.display(candidate.word)), .completion)
+                add(KeyboardInputRules.applyCase(of: word, to: display(candidate.word)), .completion)
             }
         }
         if result.count < 3, let fix {
             for entry in lexicon.completions(of: fix.lowercased(), limit: 3) {
                 let completion = lexicon.word(at: entry)
                 guard lexicon.weight(at: entry) >= 60, !Self.hidden.contains(completion) else { continue }
-                add(KeyboardInputRules.applyCase(of: word, to: Self.display(completion)), .completion)
+                add(KeyboardInputRules.applyCase(of: word, to: display(completion)), .completion)
             }
         }
         return result.count > 1 ? result : []
     }
 
+    /// The bar shown on returning to a corrected word: the typed spelling first.
+    func revertSuggestions(original: String, replacement: String, previous: String? = nil) -> [KeyboardSuggestion] {
+        var result = [KeyboardSuggestion(text: original, kind: .revert)]
+        var seen: Set<String> = [original.lowercased(), replacement.lowercased()]
+        func add(_ text: String) {
+            guard result.count < 3, seen.insert(text.lowercased()).inserted else { return }
+            result.append(KeyboardSuggestion(text: text, kind: .completion))
+        }
+        for suggestion in suggestions(for: replacement, previous: previous, appliesCorrection: false)
+        where suggestion.kind != .literal {
+            add(suggestion.text)
+        }
+        if result.count < 3, let lexicon {
+            for source in [original, replacement] where result.count < 3 && source.unicodeScalars.allSatisfy(\.isASCII) {
+                for candidate in rankedCandidates(for: source.lowercased(), previous: previous?.lowercased(), taps: nil, lexicon: lexicon).prefix(6)
+                where candidate.weight >= 80 {
+                    add(KeyboardInputRules.applyCase(of: replacement, to: display(candidate.word)))
+                }
+            }
+            if result.count < 3 {
+                let context = Context(previous: previous?.lowercased(), lexicon: lexicon, bigrams: bigrams)
+                let initial = replacement.lowercased().first
+                let likely = context.lifts
+                    .filter { lexicon.word(at: $0.key).first == initial }
+                    .sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
+                for (entry, _) in likely.prefix(6) where !Self.hidden.contains(lexicon.word(at: entry)) {
+                    add(KeyboardInputRules.applyCase(of: replacement, to: display(lexicon.word(at: entry))))
+                }
+            }
+        }
+        if result.count < 3 { result.append(KeyboardSuggestion(text: replacement, kind: .completion)) }
+        return result
+    }
+
+    private func namesStarting(with prefix: String) -> [String] {
+        guard !sortedNames.isEmpty else { return [] }
+        var low = 0
+        var high = sortedNames.count
+        while low < high {
+            let middle = (low + high) / 2
+            if sortedNames[middle] < prefix { low = middle + 1 } else { high = middle }
+        }
+        var result: [String] = []
+        while low < sortedNames.count, sortedNames[low].hasPrefix(prefix), result.count < 2 {
+            if sortedNames[low].count > prefix.count { result.append(sortedNames[low]) }
+            low += 1
+        }
+        return result
+    }
+
     func nextWords(after previous: String?, sentenceStart: Bool) -> [KeyboardSuggestion] {
-        let words: [String]
+        var words: [String]
         if sentenceStart {
             words = KeyboardNextWords.sentenceStarters
         } else if let previous = previous?.lowercased() {
-            words = KeyboardNextWords.table[previous] ?? KeyboardNextWords.fallback
+            words = KeyboardNextWords.table[previous] ?? []
+            if words.isEmpty, let lexicon, let bigrams, let entry = lexicon.entry(for: previous) {
+                for follower in bigrams.followers(of: entry) where words.count < 3 {
+                    let next = lexicon.word(at: Int(follower.entry))
+                    guard lexicon.weight(at: Int(follower.entry)) >= 90, !Self.hidden.contains(next),
+                          !lexicon.isCapitalized(at: Int(follower.entry)) || next == "i" else { continue }
+                    words.append(display(next))
+                }
+            }
+            if words.isEmpty { words = KeyboardNextWords.fallback }
         } else {
             return []
         }
         return words.prefix(3).map { KeyboardSuggestion(text: $0, kind: .nextWord) }
     }
 
-    static func display(_ word: String) -> String {
+    func display(_ word: String) -> String {
         if word == "i" || word.hasPrefix("i'") { return "I" + word.dropFirst() }
-        return properNouns[word] ?? word
+        if let cased = Self.properNouns[word] { return cased }
+        if let name = names[word], name.first?.isUppercase == true,
+           lexicon?.entry(for: word).map({ lexicon?.isCapitalized(at: $0) ?? false }) ?? true {
+            return name
+        }
+        if lexicon?.isCapitalized(word) == true { return word.prefix(1).uppercased() + word.dropFirst() }
+        return word
     }
 
     // MARK: - Edit model
-
-    private static let alphabet = Array("abcdefghijklmnopqrstuvwxyz'".utf8)
 
     private static func forEachNeighbor(of word: [UInt8], _ visit: ([UInt8]) -> Void) {
         let n = word.count
@@ -246,35 +580,56 @@ final class KeyboardAutocorrector {
         }
     }
 
+    private static let alphabet = Array("abcdefghijklmnopqrstuvwxyz'".utf8)
+
     nonisolated static func areAdjacent(_ a: UInt8, _ b: UInt8) -> Bool {
         guard a >= 97, a <= 122, b >= 97, b <= 122 else { return false }
         return adjacencyTable[Int(a - 97)][Int(b - 97)]
+    }
+
+    nonisolated private static let positions: [(x: Double, y: Double)] = (0..<26).map {
+        KeyboardLayout.letterPositions[UInt8(97 + $0)]!
     }
 
     nonisolated private static let adjacencyTable: [[Bool]] = {
         var table = [[Bool]](repeating: [Bool](repeating: false, count: 26), count: 26)
         for a in 0..<26 {
             for b in 0..<26 where a != b {
-                let p = KeyboardLayout.letterPositions[UInt8(97 + a)]!
-                let q = KeyboardLayout.letterPositions[UInt8(97 + b)]!
+                let p = positions[a]
+                let q = positions[b]
                 table[a][b] = abs(p.x - q.x) <= 1.01 && abs(p.y - q.y) <= 1.01
             }
         }
         return table
     }()
 
+    /// The cost of reading a tap on `typed` as `target`. A tap near the edge
+    /// shared with `target` is cheap; one dead center is dearer.
+    nonisolated static func substitutionCost(from typed: UInt8, to target: UInt8, tap: KeyboardTap?) -> Double {
+        guard areAdjacent(typed, target) else { return 1.1 }
+        guard let tap, tap.letter == typed else { return 0.6 }
+        let p = positions[Int(typed - 97)]
+        let q = positions[Int(target - 97)]
+        let x = p.x + tap.dx
+        let y = p.y + tap.dy
+        let own = (x - p.x) * (x - p.x) + (y - p.y) * (y - p.y)
+        let other = (x - q.x) * (x - q.x) + (y - q.y) * (y - q.y)
+        return min(0.85, max(0.3, 0.3 + (other - own) * 0.4))
+    }
+
     /// Weighted Damerau-Levenshtein distance from what was typed to a candidate.
-    nonisolated static func editCost(from typed: [UInt8], to target: [UInt8]) -> Double {
+    nonisolated static func editCost(from typed: [UInt8], to target: [UInt8], taps: [KeyboardTap?]? = nil) -> Double {
         let n = typed.count
         let m = target.count
         guard n > 0, m > 0 else { return Double(max(n, m)) }
+        let taps = taps?.count == n ? taps : nil
         let width = m + 1
         var table = [Double](repeating: 0, count: (n + 1) * width)
 
         func removal(_ i: Int) -> Double {
             let c = typed[i]
             if (i > 0 && typed[i - 1] == c) || (i + 1 < n && typed[i + 1] == c) { return 0.6 }
-            if (i > 0 && areAdjacent(typed[i - 1], c)) || (i + 1 < n && areAdjacent(typed[i + 1], c)) { return 0.85 }
+            if (i > 0 && areAdjacent(typed[i - 1], c)) || (i + 1 < n && areAdjacent(typed[i + 1], c)) { return 0.8 }
             return 1
         }
         func insertion(_ j: Int) -> Double {
@@ -290,7 +645,7 @@ final class KeyboardAutocorrector {
             for j in 1...m {
                 let a = typed[i - 1]
                 let b = target[j - 1]
-                let substitution: Double = a == b ? 0 : (areAdjacent(a, b) ? 0.6 : 1.1)
+                let substitution: Double = a == b ? 0 : substitutionCost(from: a, to: b, tap: taps?[i - 1])
                 var value = min(
                     table[(i - 1) * width + j - 1] + substitution,
                     table[(i - 1) * width + j] + removal(i - 1),
@@ -304,7 +659,13 @@ final class KeyboardAutocorrector {
         }
         var cost = table[n * width + m]
         if typed[0] != target[0], !(n > 1 && m > 1 && typed[0] == target[1] && typed[1] == target[0]) {
-            cost += areAdjacent(typed[0], target[0]) ? 0.4 : 0.8
+            if m == n + 1, typed[0] == target[1] {
+                cost += 0.15
+            } else if n == m + 1, typed[1] == target[0] {
+                cost += 0.15
+            } else {
+                cost += areAdjacent(typed[0], target[0]) ? 0.2 : 0.5
+            }
         }
         return cost
     }
@@ -327,8 +688,10 @@ final class KeyboardAutocorrector {
 
     private static let typos: [String: String] = [
         "wierd": "weird", "wher": "where", "tht": "that", "tme": "time", "yhe": "the",
-        "hwo": "how", "tonite": "tonight", "probly": "probably", 
+        "hwo": "how", "tonite": "tonight", "probly": "probably",
         "wut": "what", "wat": "what",
+        "helo": "hello", "iam": "I am", "isthat": "is that", "beback": "be back",
+        "onmyway": "on my way", "letmeknow": "let me know", "iloveyou": "I love you",
         "accross": "across", "acheive": "achieve", "adress": "address",
         "agressive": "aggressive", "apparantly": "apparently", "arguement": "argument",
         "basicly": "basically", "begining": "beginning", "beleive": "believe",
@@ -396,6 +759,9 @@ final class KeyboardAutocorrector {
         "faqs", "rsvp", "msg", "msgs", "txt", "est", "pst", "cst", "mst", "gmt", "utc", "nft", "nfts",
         "defi", "qa", "pr", "ci", "ui", "ux", "hr", "ps", "sh", "hm", "ow", "oy", "ew", "ho", "ha",
         "jr", "sr", "eh", "aw", "yea",
+        "adhd", "gps", "sms", "suv", "dvd", "vip", "bbq", "nyc", "gpa", "mri", "irs", "fbi", "cia",
+        "nasa", "nfl", "nba", "mlb", "nhl", "espn", "cnn", "bbc", "omw", "wfh", "pto", "ootd",
+        "fomo", "yolo", "bae", "bruh", "rizz", "yeet", "welp", "imdb", "ad", "ex", "ma", "pa", "yo",
         "fuck", "fucking", "fucked", "fucker", "shit", "shitty", "bitch", "bitches",
         "ass", "asshole", "damn", "crap", "dick", "cock", "pussy", "cunt", "bastard",
         "slut", "whore", "piss", "porn", "sex", "sexy", "rape", "raped", "nazi",
@@ -404,7 +770,7 @@ final class KeyboardAutocorrector {
     ]
 }
 
-/// Conversational next-word predictions.
+
 enum KeyboardNextWords {
     static let sentenceStarters = ["I", "The", "I'm"]
     static let fallback = ["the", "to", "and"]

@@ -21,9 +21,12 @@
 		1D7A5C93E2B84F60A8D3C6B1 /* KeyboardKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E1B47C2D9A06F35B4C8D1E7 /* KeyboardKey.swift */; };
 		F462D29CA65FBD8A035A2473 /* KeyboardLexicon-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 3EBF63A588259A8F37E01DC3 /* KeyboardLexicon-LICENSE.txt */; };
 		990128DA30F9E5098B4B8155 /* KeyboardLexicon.txt in Resources */ = {isa = PBXBuildFile; fileRef = AF003C28AD04E8F0662D7CC1 /* KeyboardLexicon.txt */; };
+		471DD5195B214704B232EEB2 /* KeyboardBigrams.txt in Resources */ = {isa = PBXBuildFile; fileRef = 0A0F465014A0BA98DCFF8C31 /* KeyboardBigrams.txt */; };
 		FA2E6F20CF4DEA2792E02FD3 /* KeyboardTrackpad.swift in Sources */ = {isa = PBXBuildFile; fileRef = 910D331C45B4CB1FC24EE17C /* KeyboardTrackpad.swift */; };
 		05631DE1AAD4811991CF9426 /* KeyboardPlaneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09CE38D545047AE8A571FB0F /* KeyboardPlaneView.swift */; };
 		6F87C02976AE0D9EB525E06A /* KeyboardLexicon.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FDB1ABBAC16CAD8768B9930 /* KeyboardLexicon.swift */; };
+		D613C00CAD6B0FC57848A979 /* KeyboardComposition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3953A712946B3AEEE76C06BD /* KeyboardComposition.swift */; };
+		5E3AFB0524F9BE279E7B9DED /* KeyboardBigrams.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2E6CCDF95300FB47F9CA1D2 /* KeyboardBigrams.swift */; };
 		4C370F39E0379EAB44CC264A /* KeyboardLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35554C7C1C29E1A2C0C86B5D /* KeyboardLayout.swift */; };
 		0E606EA1F46794EC1484B182 /* KeyboardInputRules.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4FDAAD37CDA54EF8FBDACF9 /* KeyboardInputRules.swift */; };
 		BD2A41846E5F99FAC1F6FC92 /* KeyboardAutocorrector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 410190297A45A8DCE611E3CD /* KeyboardAutocorrector.swift */; };
@@ -130,9 +133,12 @@
 		8E1B47C2D9A06F35B4C8D1E7 /* KeyboardKey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardKey.swift; sourceTree = "<group>"; };
 		3EBF63A588259A8F37E01DC3 /* KeyboardLexicon-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "KeyboardLexicon-LICENSE.txt"; sourceTree = "<group>"; };
 		AF003C28AD04E8F0662D7CC1 /* KeyboardLexicon.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "KeyboardLexicon.txt"; sourceTree = "<group>"; };
+		0A0F465014A0BA98DCFF8C31 /* KeyboardBigrams.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "KeyboardBigrams.txt"; sourceTree = "<group>"; };
 		910D331C45B4CB1FC24EE17C /* KeyboardTrackpad.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KeyboardTrackpad.swift"; sourceTree = "<group>"; };
 		09CE38D545047AE8A571FB0F /* KeyboardPlaneView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KeyboardPlaneView.swift"; sourceTree = "<group>"; };
 		9FDB1ABBAC16CAD8768B9930 /* KeyboardLexicon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KeyboardLexicon.swift"; sourceTree = "<group>"; };
+		3953A712946B3AEEE76C06BD /* KeyboardComposition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KeyboardComposition.swift"; sourceTree = "<group>"; };
+		A2E6CCDF95300FB47F9CA1D2 /* KeyboardBigrams.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KeyboardBigrams.swift"; sourceTree = "<group>"; };
 		35554C7C1C29E1A2C0C86B5D /* KeyboardLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KeyboardLayout.swift"; sourceTree = "<group>"; };
 		F4FDAAD37CDA54EF8FBDACF9 /* KeyboardInputRules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KeyboardInputRules.swift"; sourceTree = "<group>"; };
 		410190297A45A8DCE611E3CD /* KeyboardAutocorrector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KeyboardAutocorrector.swift"; sourceTree = "<group>"; };
@@ -220,9 +226,12 @@
 				8E1B47C2D9A06F35B4C8D1E7 /* KeyboardKey.swift */,
 				3EBF63A588259A8F37E01DC3 /* KeyboardLexicon-LICENSE.txt */,
 				AF003C28AD04E8F0662D7CC1 /* KeyboardLexicon.txt */,
+				0A0F465014A0BA98DCFF8C31 /* KeyboardBigrams.txt */,
 				910D331C45B4CB1FC24EE17C /* KeyboardTrackpad.swift */,
 				09CE38D545047AE8A571FB0F /* KeyboardPlaneView.swift */,
 				9FDB1ABBAC16CAD8768B9930 /* KeyboardLexicon.swift */,
+				3953A712946B3AEEE76C06BD /* KeyboardComposition.swift */,
+				A2E6CCDF95300FB47F9CA1D2 /* KeyboardBigrams.swift */,
 				35554C7C1C29E1A2C0C86B5D /* KeyboardLayout.swift */,
 				F4FDAAD37CDA54EF8FBDACF9 /* KeyboardInputRules.swift */,
 				410190297A45A8DCE611E3CD /* KeyboardAutocorrector.swift */,
@@ -420,6 +429,7 @@
 				F954043D84C1B6C6A40C9BA5 /* PrivacyInfo.xcprivacy in Resources */,
 				F462D29CA65FBD8A035A2473 /* KeyboardLexicon-LICENSE.txt in Resources */,
 				990128DA30F9E5098B4B8155 /* KeyboardLexicon.txt in Resources */,
+				471DD5195B214704B232EEB2 /* KeyboardBigrams.txt in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -504,6 +514,8 @@
 				FA2E6F20CF4DEA2792E02FD3 /* KeyboardTrackpad.swift in Sources */,
 				05631DE1AAD4811991CF9426 /* KeyboardPlaneView.swift in Sources */,
 				6F87C02976AE0D9EB525E06A /* KeyboardLexicon.swift in Sources */,
+				D613C00CAD6B0FC57848A979 /* KeyboardComposition.swift in Sources */,
+				5E3AFB0524F9BE279E7B9DED /* KeyboardBigrams.swift in Sources */,
 				4C370F39E0379EAB44CC264A /* KeyboardLayout.swift in Sources */,
 				0E606EA1F46794EC1484B182 /* KeyboardInputRules.swift in Sources */,
 				BD2A41846E5F99FAC1F6FC92 /* KeyboardAutocorrector.swift in Sources */,
