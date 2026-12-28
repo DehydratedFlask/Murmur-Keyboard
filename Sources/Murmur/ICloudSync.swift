@@ -296,7 +296,7 @@ final class ICloudSync: ObservableObject {
                 } else {
                     merged = mergeCollection(local: local, base: previous, remote: remote, limit: 250,
                                              name: { (item: PersonalDictionaryEntry) in Self.dictionaryName(item.phrase) },
-                                             editedAt: { $0.createdAt.timeIntervalSince1970 })
+                                             editedAt: { $0.editedAt.timeIntervalSince1970 })
                 }
                 guard preference.isValid(merged.value) else {
                     plan.oversized = true
@@ -345,9 +345,10 @@ final class ICloudSync: ObservableObject {
         trigger.folding(options: .caseInsensitive, locale: Locale(identifier: "en_US_POSIX"))
     }
 
-    /// Same folding PersonalDictionary uses to decide two spellings are one entry.
+    /// Exact spelling, so every device agrees and a locale cannot delete a
+    /// spelling another device stores as a separate entry.
     private static func dictionaryName(_ phrase: String) -> String {
-        phrase.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+        phrase
     }
 
     private func mergeCollection<Item: Codable & Identifiable & Equatable>(
@@ -398,11 +399,15 @@ final class ICloudSync: ObservableObject {
         // Unsynced local changes win on their own IDs, including local deletes.
         // On first sync combine the lists, respecting known remote deletions.
         for id in Set(before.keys).union(current.keys) where before[id] != current[id] {
-            if base == nil && remoteVersions[id] != nil { continue }
+            if base == nil, let remoteVersion = remoteVersions[id] {
+                let localEdited = current[id].map(editedAt) ?? 0
+                // Keep the local copy only when it was edited after the remote one.
+                if localEdited <= remoteVersion { continue }
+            }
             result[id] = current[id]
-            // First sync has no edit clock for a snippet, and a dictionary entry
-            // is only as new as its creation. Using the sync time would beat a
-            // remote entry that was actually edited later.
+            // First sync has no edit clock for a snippet. A dictionary entry is
+            // as new as its later of creation and edit. Using the sync time
+            // would beat a remote entry that was actually edited later.
             versions[id] = base == nil ? current[id].map(editedAt) ?? 0 : changedAt
         }
 

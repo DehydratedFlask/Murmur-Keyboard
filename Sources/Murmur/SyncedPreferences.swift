@@ -70,9 +70,9 @@ enum SyncedPreferences {
                 standard.set($0, forKey: MurmurPreferences.historyRetentionKey)
             }),
             make("personalDictionary", read: {
-                PersonalDictionary.entries(in: standard)
+                PersonalDictionary.storedEntries(in: standard)
             }, isValid: { (entries: [PersonalDictionaryEntry]) in entries.count <= 250 }, write: {
-                PersonalDictionary.save($0, in: standard)
+                PersonalDictionary.saveSynced($0, in: standard)
             }),
             make("snippets", read: {
                 snippets.snippets

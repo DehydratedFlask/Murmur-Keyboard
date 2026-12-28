@@ -60,19 +60,39 @@ struct PersonalDictionaryEntry: Codable, Identifiable, Hashable {
     var spokenAliases: [String]
     var isEnabled: Bool
     var createdAt: Date
+    /// Last content change. Older stored entries omit this and use `createdAt`.
+    var updatedAt: Date
 
     init(
         id: UUID = UUID(),
         phrase: String,
         spokenAliases: [String] = [],
         isEnabled: Bool = true,
-        createdAt: Date = Date()
+        createdAt: Date = Date(),
+        updatedAt: Date? = nil
     ) {
         self.id = id
         self.phrase = phrase
         self.spokenAliases = spokenAliases
         self.isEnabled = isEnabled
         self.createdAt = createdAt
+        self.updatedAt = updatedAt ?? createdAt
+    }
+
+    var editedAt: Date { max(createdAt, updatedAt) }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, phrase, spokenAliases, isEnabled, createdAt, updatedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        phrase = try container.decode(String.self, forKey: .phrase)
+        spokenAliases = try container.decode([String].self, forKey: .spokenAliases)
+        isEnabled = try container.decode(Bool.self, forKey: .isEnabled)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        updatedAt = try container.decodeIfPresent(Date.self, forKey: .updatedAt) ?? createdAt
     }
 }
 
@@ -118,14 +138,71 @@ enum PersonalDictionary {
 
     @discardableResult
     static func save(_ proposedEntries: [PersonalDictionaryEntry], in defaults: UserDefaults = .standard) -> [PersonalDictionaryEntry] {
-        let cleaned = normalized(proposedEntries)
+        let previousEntries = storedEntries(in: defaults)
+        let previous = Dictionary(previousEntries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var cleaned = normalized(proposedEntries).map { entry -> PersonalDictionaryEntry in
+            var entry = entry
+            guard let old = previous[entry.id] else {
+                if entry.updatedAt < entry.createdAt { entry.updatedAt = entry.createdAt }
+                return entry
+            }
+            let changed = old.phrase != entry.phrase
+                || old.spokenAliases != entry.spokenAliases
+                || old.isEnabled != entry.isEnabled
+            if changed {
+                // Callers that already recorded a newer edit keep that time.
+                if entry.updatedAt <= old.updatedAt { entry.updatedAt = Date() }
+            } else {
+                entry.createdAt = old.createdAt
+                entry.updatedAt = old.updatedAt
+            }
+            return entry
+        }
+        // A spelling this locale hides can still be distinct on another device.
+        // Keep it unless the user deleted the local entry it folds onto.
+        let proposedIDs = Set(cleaned.map(\.id))
+        let keptKeys = Set(cleaned.map { folded($0.phrase) })
+        let deletedKeys = Set(normalized(previousEntries).compactMap { entry -> String? in
+            proposedIDs.contains(entry.id) ? nil : folded(entry.phrase)
+        })
+        for old in previousEntries where !proposedIDs.contains(old.id) {
+            let key = folded(clean(old.phrase))
+            guard keptKeys.contains(key), !deletedKeys.contains(key), cleaned.count < maximumEntries else { continue }
+            cleaned.append(old)
+        }
         if let data = try? JSONEncoder().encode(
             StoredDictionary(version: 1, entries: cleaned)
         ) {
             defaults.set(data, forKey: storageKey)
             defaults.removeObject(forKey: legacyStorageKey)
         }
-        return cleaned
+        return normalized(cleaned)
+    }
+
+    /// Stored spellings without applying this device's uniqueness fold.
+    static func storedEntries(in defaults: UserDefaults) -> [PersonalDictionaryEntry] {
+        if let data = defaults.data(forKey: storageKey),
+           let stored = try? JSONDecoder().decode(StoredDictionary.self, from: data) {
+            return stored.entries
+        }
+        return entries(in: defaults)
+    }
+
+    /// Persist a synced dictionary without dropping a spelling another locale keeps.
+    static func saveSynced(_ entries: [PersonalDictionaryEntry], in defaults: UserDefaults) {
+        let cleaned = entries.compactMap { entry -> PersonalDictionaryEntry? in
+            var entry = entry
+            entry.phrase = clean(entry.phrase)
+            guard !entry.phrase.isEmpty else { return nil }
+            if entry.updatedAt < entry.createdAt { entry.updatedAt = entry.createdAt }
+            return entry
+        }
+        if let data = try? JSONEncoder().encode(
+            StoredDictionary(version: 1, entries: cleaned)
+        ) {
+            defaults.set(data, forKey: storageKey)
+            defaults.removeObject(forKey: legacyStorageKey)
+        }
     }
 
     static func recognitionPrompt(entries: [PersonalDictionaryEntry]? = nil) -> String? {
