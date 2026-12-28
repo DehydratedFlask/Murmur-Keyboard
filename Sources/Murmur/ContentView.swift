@@ -1010,6 +1010,7 @@ private struct CloudSettingsView: View {
     @State private var showPrivacyDisclosure = false
     @State private var testTask: Task<Void, Never>?
     @State private var selectedCloudModelID: String = CloudProvider.groq.defaultModelID
+    @State private var selectedCloudRegionID: String?
     @State private var loadedProvider: CloudProvider?
 
     private var settings: CloudSettings { CloudTranscriptionService.settings }
@@ -1142,6 +1143,22 @@ private struct CloudSettingsView: View {
 
     private var apiKeySection: some View {
         Section {
+            if let region = selectedProvider.supportedRegionID(selectedCloudRegionID) {
+                Picker("Account region", selection: Binding(
+                    get: { region },
+                    set: { regionID in
+                        selectedCloudRegionID = regionID
+                        settings.setRegion(regionID, for: selectedProvider)
+                        testTask?.cancel()
+                        cloudStatus = .notConfigured
+                    }
+                )) {
+                    ForEach(selectedProvider.regions) { option in
+                        Text(option.displayName).tag(option.id)
+                    }
+                }
+            }
+
             SecureField("API Key", text: Binding(
                 get: { apiKeyInput },
                 set: { newValue in
@@ -1184,10 +1201,15 @@ private struct CloudSettingsView: View {
         } header: {
             Text("\(selectedProvider.displayName) API key")
         } footer: {
-            if hasAPIKey {
-                Text("Audio is sent to \(selectedProvider.displayName) for transcription. Falls back to on-device if cloud fails. Your API key is stored securely on this iPhone.")
-            } else {
-                Text("No \(selectedProvider.displayName) API key yet. Dictation uses your on-device model until you add one.")
+            VStack(alignment: .leading, spacing: 4) {
+                if !selectedProvider.regions.isEmpty {
+                    Text("Choose the region you picked when signing up for \(selectedProvider.displayName).")
+                }
+                if hasAPIKey {
+                    Text("Audio is sent to \(selectedProvider.displayName) for transcription. Falls back to on-device if cloud fails. Your API key is stored securely on this iPhone.")
+                } else {
+                    Text("No \(selectedProvider.displayName) API key yet. Dictation uses your on-device model until you add one.")
+                }
             }
         }
     }
@@ -1216,6 +1238,7 @@ private struct CloudSettingsView: View {
         loadedProvider = provider
         apiKeyInput = settings.apiKey(for: provider) ?? ""
         selectedCloudModelID = settings.model(for: provider)
+        selectedCloudRegionID = settings.region(for: provider)
         cloudStatus = .notConfigured
     }
 

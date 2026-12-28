@@ -129,6 +129,14 @@ struct CloudSettings {
         defaults.set(provider.supportedModelID(modelID), forKey: provider.selectedModelKey)
     }
 
+    func region(for provider: CloudProvider) -> String? {
+        provider.supportedRegionID(defaults.string(forKey: provider.selectedRegionKey))
+    }
+
+    func setRegion(_ regionID: String, for provider: CloudProvider) {
+        defaults.set(provider.supportedRegionID(regionID), forKey: provider.selectedRegionKey)
+    }
+
     var route: TranscriptionRoute {
         guard isEnabled else { return .onDevice }
         let provider = self.provider
@@ -163,6 +171,7 @@ enum CloudTranscriptionService {
         languageCode: String?,
         route: TranscriptionRoute = settings.route,
         vocabulary: [String] = PersonalDictionary.terms,
+        region: (CloudProvider) -> String? = { settings.region(for: $0) },
         client: CloudTranscriptionClient = CloudTranscriptionClient(),
         onDevice: () async throws -> String
     ) async throws -> (text: String, didFallback: Bool) {
@@ -172,7 +181,8 @@ enum CloudTranscriptionService {
         do {
             let request = CloudTranscriptionRequest(
                 provider: provider, apiKey: apiKey, model: model,
-                audio: try Data(contentsOf: audioURL), languageCode: languageCode, vocabulary: vocabulary
+                audio: try Data(contentsOf: audioURL), languageCode: languageCode, vocabulary: vocabulary,
+                region: region(provider)
             )
             return (try await client.transcribe(request), false)
         } catch {
@@ -186,6 +196,7 @@ enum CloudTranscriptionService {
         for provider: CloudProvider,
         apiKey: String? = nil,
         model: String? = nil,
+        region: String? = nil,
         client: CloudTranscriptionClient = CloudTranscriptionClient()
     ) async -> CloudConnectionStatus {
         guard let key = apiKey ?? settings.apiKey(for: provider), !key.isEmpty else {
@@ -197,7 +208,8 @@ enum CloudTranscriptionService {
             model: provider.supportedModelID(model ?? settings.model(for: provider)),
             audio: generateSilentWAV(durationSeconds: 0.5, sampleRate: 16000),
             // Pin a language so providers don't try to detect one from silence.
-            languageCode: "en"
+            languageCode: "en",
+            region: region ?? settings.region(for: provider)
         )
         do {
             _ = try await client.transcribe(request)

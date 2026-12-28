@@ -78,6 +78,19 @@ enum CloudProvider: String, CaseIterable, Identifiable, Codable, Sendable {
     /// Models offered for this provider, default first.
     var models: [CloudModel] { details.models }
 
+    /// Account regions for providers whose API keys only work in one region.
+    var regions: [CloudRegion] { details.regions }
+
+    var selectedRegionKey: String {
+        "cloudSelectedRegion_\(rawValue)"
+    }
+
+    /// Returns `regionID` when valid, otherwise the first region.
+    func supportedRegionID(_ regionID: String?) -> String? {
+        guard let regionID, regions.contains(where: { $0.id == regionID }) else { return regions.first?.id }
+        return regionID
+    }
+
     /// Returns `modelID` when this provider still offers it, otherwise the default.
     func supportedModelID(_ modelID: String?) -> String {
         guard let modelID, models.contains(where: { $0.id == modelID }) else { return defaultModelID }
@@ -95,6 +108,11 @@ struct CloudModel: Identifiable, Equatable, Hashable, Sendable {
     let displayName: String
     /// Published usage price for this model.
     let cost: String
+}
+
+struct CloudRegion: Identifiable, Equatable, Hashable, Sendable {
+    let id: String
+    let displayName: String
 }
 
 // MARK: - Catalog
@@ -117,6 +135,7 @@ private struct CloudProviderDetails: Sendable {
     var freeOffering: CloudFreeOffering? = nil
     let freeAllowance: String
     let models: [CloudModel]
+    var regions: [CloudRegion] = []
     var usageNote: String? = nil
     var privacyNote: String? = nil
 }
@@ -195,11 +214,16 @@ extension CloudProvider {
         ),
         .gladia: CloudProviderDetails(
             name: "Gladia",
-            signUpURL: "https://app.gladia.io/",
+            signUpURL: "https://eu.app.gladia.io/signup",
             freeOffering: .credits,
             freeAllowance: "€50 in free credits, valid for one year.",
             models: [
-                CloudModel(id: "solaria-1", displayName: "Solaria-1", cost: "€0.28 per hour"),
+                CloudModel(id: "solaria-1", displayName: "Solaria-1", cost: "€0.28 per hour. Covers 99 languages."),
+                CloudModel(id: "solaria-3", displayName: "Solaria-3", cost: "€0.17 per hour. Covers 43 languages; other chosen languages use Solaria-1."),
+            ],
+            regions: [
+                CloudRegion(id: "eu", displayName: "Europe"),
+                CloudRegion(id: "us", displayName: "United States"),
             ],
             privacyNote: "Gladia uses audio for model training by default. You can opt out in your Gladia account settings."
         ),
@@ -235,7 +259,8 @@ extension CloudProvider {
             models: [
                 CloudModel(id: "voxtral-mini-transcribe-3", displayName: "Voxtral Mini Transcribe 3", cost: "$0.0035 per minute"),
                 CloudModel(id: "voxtral-small-transcribe-3", displayName: "Voxtral Small Transcribe 3", cost: "$0.004 per minute"),
-            ]
+            ],
+            privacyNote: "These Mistral models are in public preview, which doesn't allow opting out of data collection."
         ),
         .deepinfra: CloudProviderDetails(
             name: "DeepInfra",

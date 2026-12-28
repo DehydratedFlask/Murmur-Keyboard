@@ -23,7 +23,7 @@ enum CloudLanguages {
         case .soniox:
             return soniox[language]
         case .gladia:
-            return gladia[language]
+            return model == "solaria-3" ? gladiaSolaria3[language] : gladia[language]
         case .speechmatics:
             return speechmatics[language]
         case .gemini:
@@ -59,6 +59,10 @@ enum CloudLanguages {
     static let whisperLarge = identity(whisperCodes, overrides: ["yue": "yue"])
     static let assemblyAI = identity(whisperCodes, overrides: ["yue": "yue"])
     static let gladia = identity(whisperCodes)
+    static let gladiaSolaria3 = identity("""
+    ar as bn yue zh cs da nl en tl fi fr de el gu he hi hu id it ja kn ko mk ms ml mr ne no fa pl pt pa ro ru \
+    es sv ta te th tr ur vi
+    """)
 
     static let openAI: [String: String] = {
         var map = identity(whisperCodes, overrides: ["jw": "jv", "yue": "yue"])

@@ -8,6 +8,7 @@ struct CloudTranscriptionRequest: Sendable {
     let audio: Data
     var languageCode: String? = nil
     var vocabulary: [String] = []
+    var region: String? = nil
 
     var language: String? {
         CloudLanguages.code(languageCode, for: provider, model: model)
@@ -19,7 +20,8 @@ struct CloudTranscriptionClient: Sendable {
     typealias Transport = @Sendable (URLRequest) async throws -> (Data, URLResponse)
 
     var transport: Transport = { try await URLSession.shared.data(for: $0) }
-    var pollInterval: Duration = .milliseconds(500)
+    // AssemblyAI allows 60 status checks per minute for each transcript.
+    var pollInterval: Duration = .milliseconds(1_100)
     var pollTimeout: Duration = .seconds(90)
 
     func transcribe(_ request: CloudTranscriptionRequest) async throws -> String {
@@ -61,7 +63,12 @@ struct CloudTranscriptionClient: Sendable {
         var form = MultipartForm()
         form.add("model", request.model)
         form.add("response_format", "json")
-        if let language = request.language { form.add("language", language) }
+        if let language = request.language {
+            form.add("language", language)
+        } else if request.provider == .together {
+            // Together's API reference documents English as the default.
+            form.add("language", "auto")
+        }
         let terms = CloudVocabulary.terms(request.vocabulary, maxTotalCharacters: 400)
         if !terms.isEmpty { form.add("prompt", terms.joined(separator: ", ")) }
         form.addAudio(request.audio)
@@ -194,6 +201,7 @@ struct CloudTranscriptionClient: Sendable {
         var body: [String: Any] = [
             "audio_url": upload.upload_url,
             "speech_models": request.model == "universal-2" ? ["universal-2"] : [request.model, "universal-2"],
+            "disfluencies": false,
         ]
         if let language = request.language {
             body["language_code"] = language
@@ -241,7 +249,7 @@ struct CloudTranscriptionClient: Sendable {
                     let current: Job = try await json(getRequest(jobURL, auth: auth))
                     switch current.status {
                     case "completed": return try await textResponse(getRequest("\(jobURL)/transcript", auth: auth))
-                    case "error": throw CloudTranscriptionError.jobFailed(current.error_message ?? "Transcription failed.")
+                    case "error", "failed": throw CloudTranscriptionError.jobFailed(current.error_message ?? "Transcription failed.")
                     default: return nil
                     }
                 }
@@ -250,7 +258,8 @@ struct CloudTranscriptionClient: Sendable {
     }
 
     private func gladia(_ request: CloudTranscriptionRequest) async throws -> String {
-        let base = "https://api.gladia.io/v2"
+        let region = request.provider.supportedRegionID(request.region) ?? "eu"
+        let base = "https://\(region).api.gladia.io/v2"
         let auth = ("x-gladia-key", request.apiKey)
 
         struct Upload: Decodable { let audio_url: String }
@@ -266,12 +275,21 @@ struct CloudTranscriptionClient: Sendable {
         form.addAudio(request.audio, name: "audio")
         let upload: Upload = try await json(formRequest("\(base)/upload", form, auth: auth))
 
-        var body: [String: Any] = ["audio_url": upload.audio_url, "model": request.model]
-        if let language = request.language { body["language_config"] = ["languages": [language]] }
-        let terms = CloudVocabulary.terms(request.vocabulary, limit: 50)
+        var model = request.model
+        var language = request.language
+        if model == "solaria-3", language == nil, let requested = request.languageCode?.lowercased(),
+           let solaria1Language = CloudLanguages.gladia[requested] {
+            model = "solaria-1"
+            language = solaria1Language
+        }
+
+        var body: [String: Any] = ["audio_url": upload.audio_url, "model": model]
+        if let language { body["language_config"] = ["languages": [language]] }
+        let terms = CloudVocabulary.terms(request.vocabulary, limit: 50, maxWords: 6)
         if !terms.isEmpty {
             body["custom_vocabulary"] = true
-            body["custom_vocabulary_config"] = ["vocabulary": terms, "default_intensity": 0.4] as [String: Any]
+            body["custom_vocabulary_config"] = ["vocabulary": terms]
+            if model == "solaria-3" { body["keyterms_prompt"] = terms }
         }
 
         let created: Created = try await json(jsonRequest("\(base)/pre-recorded", body, auth: auth))
