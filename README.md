@@ -28,7 +28,8 @@ Dictation apps give you a transcript. Murmur gives you a **message**:
 - Personal dictionary with preferred spellings, "sounds like" aliases, per-entry toggles
 - Snippets: expand a short trigger ("omw") into longer text while you dictate
 - Language selection or auto-detect, session duration, and a configurable history window
-- Custom iOS keyboard with microphone handoff and automatic result insertion
+- Custom iOS keyboard that dictates in place during a background session and inserts results automatically
+- A listening waveform that follows your voice
 - System-style typing: character pop-ups, accented variants, and the press
   registered on touch-down rather than on lift
 - Autocorrection that waits until you commit the word, puts the original back
@@ -75,6 +76,11 @@ handoff:
    at the original cursor, even if iOS reloaded the keyboard and the field still
    matches. If the location changed or cannot be verified, tap **Insert** within
    15 minutes. Review mode always waits for confirmation.
+6. For the next 5 minutes, **Dictate** on the keyboard starts recording right
+   where you are. Each dictation restarts that window. Change it in
+   **Settings → Session duration**, or end the session from the keyboard’s
+   sliders menu or the Dictate screen. The microphone stays on during a session,
+   and audio is saved only while you dictate.
 
 ### Reuse a recent transcription
 

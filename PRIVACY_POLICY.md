@@ -36,6 +36,14 @@ and failed recordings remain in the app's Saved recordings section for retry or
 discard. Recovery audio is excluded from device backups. It remains on-device
 unless you enable cloud dictation or explicitly export a recording.
 
+After a keyboard dictation, Murmur can keep the microphone on for a limited
+session so the next dictation starts without opening the app. During that
+session, audio between dictations is discarded immediately and is not saved,
+transcribed, or sent anywhere. The session ends after the idle time chosen in
+**Settings → Session duration** (5 minutes by default), and you can end it at
+any time or turn it off by choosing **Immediate**. While you dictate, Murmur
+shares a microphone loudness value with its keyboard to animate the waveform.
+
 ## Optional Cloud Dictation
 
 Cloud dictation is off by default. Turning it on for the first time requires

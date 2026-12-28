@@ -398,6 +398,9 @@ final class CaptureCoordinator: ObservableObject {
         startLivePreview()
         defer {
             beginStandbyCapture()
+            if standby.isActive, isDictationFromKeyboard, let keyboardDictationSessionID {
+                SharedDefaults.setInPlaceSession(keyboardDictationSessionID)
+            }
             publishLease()
         }
 
@@ -620,6 +623,7 @@ final class CaptureCoordinator: ObservableObject {
         standby.end(reason)
         recorder.releaseWarmEngine()
         guard wasActive else { return }
+        if recorder.isRecording { SharedDefaults.setInPlaceSession(nil) }
         if !recorder.isRecording { MurmurDictationLiveActivity.end() }
         publishLease()
     }
@@ -629,6 +633,7 @@ final class CaptureCoordinator: ObservableObject {
         standby.updateDuration(standbyDuration, now: Date())
         if !standby.isActive {
             recorder.releaseWarmEngine()
+            if recorder.isRecording { SharedDefaults.setInPlaceSession(nil) }
             if !recorder.isRecording { MurmurDictationLiveActivity.end() }
         } else if !isCapturing {
             refreshStandbyActivity()
