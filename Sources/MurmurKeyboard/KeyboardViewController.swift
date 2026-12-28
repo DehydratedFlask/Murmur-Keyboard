@@ -302,6 +302,9 @@ class KeyboardViewController: UIInputViewController {
                 self?.checkForPendingText()
             }
         }
+        DarwinNotificationCenter.observe(.preferencesChanged) { [weak self] in
+            Task { @MainActor in self?.viewModel.refreshSharedState() }
+        }
         DarwinNotificationCenter.observe(.modelStateChanged) { [weak self] in
             Task { @MainActor in
                 self?.viewModel.refreshSharedState()
@@ -315,6 +318,7 @@ class KeyboardViewController: UIInputViewController {
     }
 
     private func stopDarwinObservers() {
+        DarwinNotificationCenter.removeObserver(.preferencesChanged)
         DarwinNotificationCenter.removeObserver(.keyboardHistoryChanged)
         DarwinNotificationCenter.removeObserver(.transcriptionReady)
         DarwinNotificationCenter.removeObserver(.dictationAbandoned)
@@ -1471,6 +1475,7 @@ final class KeyboardViewModel: ObservableObject {
         // Style applies to the next dictation. A pending Insert must not block it.
         guard hasFullAccess else { return }
         SharedDefaults.formattingStyle = style
+        DarwinNotificationCenter.post(.preferencesChanged)
         refreshSharedState()
     }
 
@@ -1483,6 +1488,7 @@ final class KeyboardViewModel: ObservableObject {
             languages.insert(code, at: 0)
             SharedDefaults.selectedLanguages = languages
         }
+        DarwinNotificationCenter.post(.preferencesChanged)
         refreshSharedState()
     }
 

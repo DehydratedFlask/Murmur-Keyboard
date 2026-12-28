@@ -107,7 +107,7 @@ struct ContentView: View {
 
             NavigationStack {
                 SettingsView(transcriptionService: transcriptionService, store: store,
-                             snippetStore: capture.snippetStore)
+                             snippetStore: capture.snippetStore, iCloudSync: capture.iCloudSync)
             }
             .tabItem { Label("Settings", systemImage: "gearshape") }
             .tag(MurmurTab.settings)
@@ -699,6 +699,7 @@ struct SettingsView: View {
     @AppStorage("reviewBeforeInsertion", store: SharedDefaults.suite) private var reviewBeforeInsertion = false
     @State private var keyHapticsEnabled = SharedDefaults.isKeyHapticsEnabled()
     @ObservedObject var snippetStore: SnippetStore
+    let iCloudSync: ICloudSync
     @State private var selectedLanguageCodes: [String] = MurmurPreferences.selectedLanguageCodes
     @Environment(\.openURL) private var openURL
 
@@ -772,6 +773,12 @@ struct SettingsView: View {
 
     var body: some View {
         List {
+            ICloudSyncSection(
+                sync: iCloudSync,
+                syncLabel: settingsRow(icon: "icloud.fill", color: .cyan, title: "Sync settings with iCloud"),
+                apiKeyLabel: settingsRow(icon: "key.fill", color: .gray, title: "Include cloud API keys")
+            )
+
             Section {
                 NavigationLink {
                     LanguageView()
@@ -961,6 +968,10 @@ struct SettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             selectedLanguageCodes = MurmurPreferences.selectedLanguageCodes
         }
+        .onReceive(NotificationCenter.default.publisher(for: .murmurPreferencesRestored)) { _ in
+            selectedLanguageCodes = MurmurPreferences.selectedLanguageCodes
+            keyHapticsEnabled = SharedDefaults.isKeyHapticsEnabled()
+        }
     }
 }
 
@@ -1085,6 +1096,9 @@ private struct CloudSettingsView: View {
         .murmurTabBarClearance()
         .onAppear {
             if loadedProvider != selectedProvider { loadState(for: selectedProvider) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .murmurPreferencesRestored)) { notification in
+            if SyncedPreferences.restoredCloudSettings(notification) { loadState(for: settings.provider) }
         }
         .onDisappear {
             if cloudStatus == .testing {
@@ -1425,6 +1439,9 @@ struct PersonalDictionaryView: View {
         .navigationTitle("Personal Dictionary")
         .navigationBarTitleDisplayMode(.inline)
         .tint(murmurAccent)
+        .onReceive(NotificationCenter.default.publisher(for: .murmurPreferencesRestored)) { _ in
+            entries = PersonalDictionary.entries
+        }
         .sheet(item: $editingEntry) { entry in
             NavigationStack {
                 PersonalDictionaryEntryEditor(entry: entry) { updatedEntry in
@@ -1835,6 +1852,9 @@ private struct LanguageView: View {
             selected = MurmurPreferences.selectedLanguageCodes
         }
         .onChange(of: transcription.selectedEngine) { selected = MurmurPreferences.selectedLanguageCodes }
+        .onReceive(NotificationCenter.default.publisher(for: .murmurPreferencesRestored)) { _ in
+            selected = MurmurPreferences.selectedLanguageCodes
+        }
     }
 
     private func toggle(_ language: DictationLanguage) {

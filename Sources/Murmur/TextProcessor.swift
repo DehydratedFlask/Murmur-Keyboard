@@ -91,16 +91,20 @@ enum PersonalDictionary {
     private static let maximumAliasesPerEntry = 5
 
     static var entries: [PersonalDictionaryEntry] {
-        if let data = UserDefaults.standard.data(forKey: storageKey),
+        entries(in: .standard)
+    }
+
+    static func entries(in defaults: UserDefaults) -> [PersonalDictionaryEntry] {
+        if let data = defaults.data(forKey: storageKey),
            let stored = try? JSONDecoder().decode(StoredDictionary.self, from: data) {
             return normalized(stored.entries)
         }
 
         // Seamlessly adopt the early string-list format if it exists.
-        let legacy = UserDefaults.standard.stringArray(forKey: legacyStorageKey) ?? []
+        let legacy = defaults.stringArray(forKey: legacyStorageKey) ?? []
         guard !legacy.isEmpty else { return [] }
         let migrated = legacy.map { PersonalDictionaryEntry(phrase: $0) }
-        return save(migrated)
+        return save(migrated, in: defaults)
     }
 
     static var enabledEntries: [PersonalDictionaryEntry] {
@@ -112,13 +116,13 @@ enum PersonalDictionary {
     }
 
     @discardableResult
-    static func save(_ proposedEntries: [PersonalDictionaryEntry]) -> [PersonalDictionaryEntry] {
+    static func save(_ proposedEntries: [PersonalDictionaryEntry], in defaults: UserDefaults = .standard) -> [PersonalDictionaryEntry] {
         let cleaned = normalized(proposedEntries)
         if let data = try? JSONEncoder().encode(
             StoredDictionary(version: 1, entries: cleaned)
         ) {
-            UserDefaults.standard.set(data, forKey: storageKey)
-            UserDefaults.standard.removeObject(forKey: legacyStorageKey)
+            defaults.set(data, forKey: storageKey)
+            defaults.removeObject(forKey: legacyStorageKey)
         }
         return cleaned
     }

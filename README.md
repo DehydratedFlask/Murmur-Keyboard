@@ -96,6 +96,14 @@ moving it to the top. Deleting a message also removes it from keyboard History.
 capitalization (`Siobhan` ← "shiv on"). Stored locally; entries bias
 WhisperKit, optional cloud providers, and the local cleanup model.
 
+## iCloud sync
+
+Turn on **Settings → Sync settings with iCloud** to save and restore your
+settings, vocabulary and snippets through the iCloud account on your iPhone.
+Sync then runs in the background. On-device models and history stay on the
+device. **Include cloud API keys** is a separate option that shares API keys
+through iCloud Keychain. Both options are off by default.
+
 ## Capture, review, and recovery
 
 - Interrupted/failed recordings stay in **Saved recording** cards. Retry the same audio, keep it for later, export it, or discard it. Successful transcription removes recovery audio after history is saved.
@@ -125,6 +133,9 @@ xcodebuild -project Murmur.xcodeproj \
   -destination 'generic/platform=iOS Simulator' \
   build
 ```
+
+iCloud sync needs the iCloud capability enabled for `com.murmurkeyboard.app`.
+The app uses iCloud key-value storage, so no iCloud container or schema is needed.
 
 ## Support
 

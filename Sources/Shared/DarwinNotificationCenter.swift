@@ -39,6 +39,9 @@ enum DarwinNotificationCenter {
         /// Keyboard → App: keyboard setup state was reported for the current attempt.
         case keyboardSetupChanged = "com.murmur.darwin.keyboardSetupChanged"
 
+        /// Either process: a shared dictation preference changed.
+        case preferencesChanged = "com.murmur.darwin.preferencesChanged"
+
         var cfName: CFNotificationName {
             CFNotificationName(rawValue as CFString)
         }

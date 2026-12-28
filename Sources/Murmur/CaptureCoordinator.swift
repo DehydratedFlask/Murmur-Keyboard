@@ -9,6 +9,7 @@ final class CaptureCoordinator: ObservableObject {
     let store = TranscriptionStore()
     let snippetStore = SnippetStore()
     let draftStore = RecordingDraftStore()
+    let iCloudSync: ICloudSync
     private let appState = AppState.shared
     @Published var activeDraft: RecordingDraft?
     @Published var captureDestination: CaptureDestination = .note
@@ -43,6 +44,14 @@ final class CaptureCoordinator: ObservableObject {
     private let successHaptic = UINotificationFeedbackGenerator()
 
     init() {
+        iCloudSync = ICloudSync.live(snippets: snippetStore)
+        iCloudSync.onRestore = { [weak self] restored in
+            if restored.contains(MurmurPreferences.historyRetentionKey) {
+                self?.store.applyRetentionPolicy()
+            }
+            DarwinNotificationCenter.post(.preferencesChanged)
+        }
+        iCloudSync.start()
         // Bubble dependency changes through one stable app-owned observable object.
         for publisher in [recorder.objectWillChange.eraseToAnyPublisher(),
                           transcriptionService.objectWillChange.eraseToAnyPublisher(),

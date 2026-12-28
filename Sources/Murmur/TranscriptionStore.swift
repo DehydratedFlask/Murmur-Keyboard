@@ -440,10 +440,21 @@ final class SnippetStore: ObservableObject {
 
     private let fileURL: URL
 
-    init() {
+    convenience init() {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        fileURL = docs.appendingPathComponent("snippets.json")
+        self.init(fileURL: docs.appendingPathComponent("snippets.json"))
+    }
+
+    init(fileURL: URL) {
+        self.fileURL = fileURL
         load()
+    }
+
+    /// Replaces the whole list, as when preferences are restored from iCloud.
+    func replaceAll(with restored: [Snippet]) {
+        guard restored != snippets else { return }
+        snippets = restored
+        persist()
     }
 
     func add(trigger: String, expansion: String) {
@@ -495,6 +506,7 @@ final class SnippetStore: ObservableObject {
     private func persist() {
         guard let data = try? JSONEncoder().encode(snippets) else { return }
         try? data.write(to: fileURL, options: .atomicWrite)
+        NotificationCenter.default.post(name: .murmurLocalPreferenceChanged, object: nil)
     }
 }
 

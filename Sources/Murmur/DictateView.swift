@@ -112,6 +112,10 @@ struct DictateView: View {
             transcriptionRoute = CloudTranscriptionService.settings.route
         }
         .onChange(of: transcription.selectedEngine) { selectedLanguageCode = SharedDefaults.selectedLanguages.first ?? "en" }
+        .onReceive(NotificationCenter.default.publisher(for: .murmurPreferencesRestored)) { _ in
+            selectedLanguageCode = SharedDefaults.selectedLanguages.first ?? "en"
+            transcriptionRoute = CloudTranscriptionService.settings.route
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             selectedLanguageCode = SharedDefaults.selectedLanguages.first ?? "en"
         }

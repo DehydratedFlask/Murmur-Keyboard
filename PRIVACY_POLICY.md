@@ -53,6 +53,16 @@ uses on-device transcription and sends no audio.
 
 You can disable cloud dictation at any time in Settings.
 
+## Optional iCloud Sync
+
+iCloud sync is off by default. When you turn it on, Murmur saves your settings,
+vocabulary and snippets in your own private iCloud storage so they can be
+restored on your other devices. This uses the iCloud account already signed in
+on your device. Transcription history, recordings and on-device models are not
+synced. If you separately choose to include cloud transcription API keys, those
+keys are shared only through iCloud Keychain. Turning sync off stops syncing and
+keeps your current settings on your device.
+
 ## Keyboard Extension and Full Access
 
 The keyboard does not log keystrokes or send typed or dictated text off your device. **Full Access** lets it exchange data with the Murmur app through a shared container on your device. Murmur does not use Full Access for advertising, analytics, remote processing, or tracking.
@@ -83,7 +93,7 @@ session-scoped provisional text with the keyboard. Keyboard style and language
 preferences are shared locally through the App Group. Dictate to Clipboard
 copies your finished text to the system clipboard when Murmur is active. This
 data stays on your device unless you copy or share text yourself, or enable
-cloud dictation as described above. Murmur does not maintain a remote database
+cloud dictation or iCloud sync as described above. Murmur does not maintain a remote database
 of your content.
 
 ## Children's Privacy
