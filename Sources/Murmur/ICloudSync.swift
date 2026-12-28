@@ -290,16 +290,14 @@ final class ICloudSync: ObservableObject {
             if preference.id == "snippets" || preference.id == "personalDictionary" {
                 let merged: Record
                 if preference.id == "snippets" {
-                    merged = mergeCollection(local: local, base: previous, remote: remote) {
-                        (item: Snippet) in item.trigger.lowercased()
+                    merged = mergeCollection(local: local, base: previous, remote: remote, limit: nil) {
+                        (item: Snippet) in Self.snippetName(item.trigger)
                     }
                 } else {
-                    merged = mergeCollection(local: local, base: previous, remote: remote) {
-                        (item: PersonalDictionaryEntry) in
-                        item.phrase.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+                    merged = mergeCollection(local: local, base: previous, remote: remote, limit: 250) {
+                        (item: PersonalDictionaryEntry) in Self.dictionaryName(item.phrase)
                     }
                 }
-                // Don't replace either device's collection with a truncated union.
                 guard preference.isValid(merged.value) else {
                     plan.oversized = true
                     continue
@@ -342,8 +340,18 @@ final class ICloudSync: ObservableObject {
     /// iCloud delivers whole arrays, including snapshots made before a peer's
     /// changes arrived. Resolve each ID independently and keep deletions so
     /// delayed snapshots cannot bring back entries that were removed.
+    /// Locale-independent so two devices agree on which snippets are the same trigger.
+    private static func snippetName(_ trigger: String) -> String {
+        trigger.folding(options: .caseInsensitive, locale: Locale(identifier: "en_US_POSIX"))
+    }
+
+    /// Locale-independent so two devices agree on which spellings are the same entry.
+    private static func dictionaryName(_ phrase: String) -> String {
+        phrase.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+    }
+
     private func mergeCollection<Item: Codable & Identifiable & Equatable>(
-        local: Data, base: Baseline?, remote: Record?, name: (Item) -> String
+        local: Data, base: Baseline?, remote: Record?, limit: Int?, name: (Item) -> String
     ) -> Record where Item.ID == UUID {
         func decode(_ data: Data?) -> [Item] {
             guard let data else { return [] }
@@ -358,6 +366,7 @@ final class ICloudSync: ObservableObject {
         let before = index(prior)
         let current = index(localItems)
         let incoming = index(remoteItems)
+        let baselineItems = index(decode(base?.record.value))
         let latest = max(base?.record.modifiedAt ?? 0, remote?.modifiedAt ?? 0)
         let changedAt = max(now().timeIntervalSince1970, latest.nextUp)
 
@@ -368,8 +377,17 @@ final class ICloudSync: ObservableObject {
             versions[item.id] = base?.record.modifiedAt
         }
         var remoteVersions = remote?.entryVersions ?? [:]
-        for item in remoteItems where remoteVersions[item.id] == nil {
-            remoteVersions[item.id] = remote?.modifiedAt
+        if remote?.entryVersions == nil {
+            // A record from an earlier build has one timestamp for the whole list.
+            // Only entries that differ from the last synced snapshot count as edits,
+            // and an entry edited here since that snapshot keeps its newer version.
+            let baselineIsVersioned = base?.record.entryVersions != nil
+            for item in remoteItems where baselineItems[item.id] != item {
+                // Once this entry has a per-item version, a whole-list timestamp
+                // cannot prove the other device edited it later.
+                if baselineIsVersioned, versions[item.id] != nil { continue }
+                remoteVersions[item.id] = remote?.modifiedAt
+            }
         }
         var result = current
         for (id, version) in remoteVersions where version >= (versions[id] ?? -1) {
@@ -381,7 +399,7 @@ final class ICloudSync: ObservableObject {
         for id in Set(before.keys).union(current.keys) where before[id] != current[id] {
             if base == nil && remoteVersions[id] != nil { continue }
             result[id] = current[id]
-            versions[id] = base == nil ? 0 : changedAt
+            versions[id] = changedAt
         }
 
         // Independently created entries can have different IDs but the same
@@ -398,7 +416,19 @@ final class ICloudSync: ObservableObject {
         }
         // Retain the cloud order and append local additions to avoid reordering
         // the same content on each sync.
-        let items = (remoteItems + localItems).compactMap { result.removeValue(forKey: $0.id) }
+        var items = (remoteItems + localItems).compactMap { result.removeValue(forKey: $0.id) }
+        // Each device can be under the dictionary limit while their union is not.
+        // Keep the newest entries so both devices can still sync the rest.
+        if let limit, items.count > limit {
+            let ranked = items.sorted {
+                (versions[$0.id] ?? 0, $0.id.uuidString) > (versions[$1.id] ?? 0, $1.id.uuidString)
+            }
+            let keep = Set(ranked.prefix(limit).map(\.id))
+            for item in items where !keep.contains(item.id) {
+                versions[item.id] = changedAt
+            }
+            items.removeAll { !keep.contains($0.id) }
+        }
         return Record(value: SyncedPreferences.encode(items), modifiedAt: max(latest, versions.values.max() ?? 0),
                       entryVersions: versions)
     }
