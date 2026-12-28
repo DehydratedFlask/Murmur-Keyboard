@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		D1C7A7100000000000000012 /* MicrophoneLevel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1C7A7100000000000000011 /* MicrophoneLevel.swift */; };
+		D1C7A7100000000000000013 /* MicrophoneLevel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1C7A7100000000000000011 /* MicrophoneLevel.swift */; };
 		D1C7A7100000000000000002 /* DictationStandby.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1C7A7100000000000000001 /* DictationStandby.swift */; };
 		D1C7A7100000000000000003 /* DictationStandby.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1C7A7100000000000000001 /* DictationStandby.swift */; };
 		92E4016D915EA080EA0823A4 /* MoonshineVoice in Frameworks */ = {isa = PBXBuildFile; productRef = F8ADEE216D8569E56F68CE5B /* MoonshineVoice */; };
@@ -96,6 +98,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		D1C7A7100000000000000011 /* MicrophoneLevel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MicrophoneLevel.swift; sourceTree = "<group>"; };
 		D1C7A7100000000000000001 /* DictationStandby.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DictationStandby.swift; sourceTree = "<group>"; };
 		FA4E47EBB25F17F21AFED6C9 /* DictationIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DictationIntents.swift; sourceTree = "<group>"; };
 		83E630941DEB76331065AD9B /* TranscriptEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptEditorView.swift; sourceTree = "<group>"; };
@@ -182,6 +185,7 @@
 				1BA6007B1162B90620FB693D /* DarwinNotificationCenter.swift */,
 				D6E7F8091A2B3C4D5E6F7081 /* OnboardingProgress.swift */,
 				D1C7A7100000000000000001 /* DictationStandby.swift */,
+				D1C7A7100000000000000011 /* MicrophoneLevel.swift */,
 				C123EC332E2AAB14BB4C3800 /* SharedDefaults.swift */,
 			);
 			name = Shared;
@@ -430,6 +434,7 @@
 				1C10D5C00000000000000006 /* ICloudSyncStorage.swift in Sources */,
 				1C10D5C00000000000000008 /* SyncedPreferences.swift in Sources */,
 				D1C7A7100000000000000002 /* DictationStandby.swift in Sources */,
+				D1C7A7100000000000000012 /* MicrophoneLevel.swift in Sources */,
 				BBF5BD7C71202A5AC611F0D6 /* KeychainHelper.swift in Sources */,
 				6DA49FB9CCA842FA4B2688C0 /* MurmurApp.swift in Sources */,
 				2AFFAA693D1AFC373A2B9E09 /* MurmurLiveActivity.swift in Sources */,
@@ -460,6 +465,7 @@
 				97E069AE955DE68E4EF903AD /* DarwinNotificationCenter.swift in Sources */,
 				A1B2C3D4E5F60718293A4B5C /* OnboardingProgress.swift in Sources */,
 				D1C7A7100000000000000003 /* DictationStandby.swift in Sources */,
+				D1C7A7100000000000000013 /* MicrophoneLevel.swift in Sources */,
 				1D7A5C93E2B84F60A8D3C6B1 /* KeyboardKey.swift in Sources */,
 				0D2E35D28D901F63E2FF6E94 /* KeyboardView.swift in Sources */,
 				04CB3735D6F4B13A618988F1 /* KeyboardViewController.swift in Sources */,

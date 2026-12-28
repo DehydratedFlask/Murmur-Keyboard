@@ -1227,18 +1227,12 @@ private struct InputModeSwitchButton: UIViewRepresentable {
 
 // MARK: - Listening Waveform
 
-/// A calm, level-independent waveform for the dictation panel. The keyboard
-/// extension cannot read the microphone (the container app owns it), so the
-/// bars animate on a fixed envelope shaped like a spoken phrase.
+/// Bars driven by the microphone loudness the app shares while recording.
 private struct ListeningWaveform: View {
     let isActive: Bool
     let tint: Color
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private static let amplitudes: [CGFloat] = [
-        0.20, 0.42, 0.26, 0.58, 0.78, 0.95, 0.38, 0.68, 0.54, 0.30, 0.18, 0.40,
-    ]
 
     private let barWidth: CGFloat = 7
     private let barSpacing: CGFloat = 6
@@ -1246,33 +1240,23 @@ private struct ListeningWaveform: View {
 
     var body: some View {
         TimelineView(
-            .animation(minimumInterval: 1.0 / 24.0, paused: !isActive || reduceMotion)
+            .animation(minimumInterval: reduceMotion ? 0.25 : 1.0 / 30.0, paused: !isActive)
         ) { timeline in
-            let time = timeline.date.timeIntervalSinceReferenceDate
+            let levels = isActive
+                ? SharedDefaults.microphoneLevel?.read()?.visibleLevels(at: timeline.date.timeIntervalSince1970)
+                : nil
             HStack(alignment: .center, spacing: barSpacing) {
-                ForEach(Self.amplitudes.indices, id: \.self) { index in
+                ForEach(0..<MicrophoneLevelHistory.count, id: \.self) { index in
                     Capsule(style: .continuous)
                         .fill(tint)
-                        .frame(width: barWidth, height: barHeight(index: index, time: time))
+                        .frame(width: barWidth, height: 7 + CGFloat(levels?[index] ?? 0) * (stripHeight - 7))
                 }
             }
             .frame(height: stripHeight)
+            .animation(reduceMotion ? nil : .linear(duration: 0.08), value: levels)
         }
         .frame(height: stripHeight)
         .accessibilityHidden(true)
-    }
-
-    private func barHeight(index: Int, time: TimeInterval) -> CGFloat {
-        let envelope = Self.amplitudes[index]
-        guard isActive, !reduceMotion else {
-            return 9 + envelope * 36
-        }
-        let phase = Double(index) * 0.9
-        let wave = 0.5
-            + 0.30 * sin(time * 3.4 + phase)
-            + 0.20 * sin(time * 1.9 + phase * 1.7)
-        let clamped = min(max(wave, 0.05), 1.0)
-        return 9 + envelope * 47 * (0.35 + 0.65 * CGFloat(clamped))
     }
 }
 

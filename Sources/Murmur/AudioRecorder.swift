@@ -86,6 +86,41 @@ final class CaptureSink: @unchecked Sendable {
     }
 }
 
+/// Turns each recorded buffer into a few loudness readings.
+final class MicrophoneMeter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var history = MicrophoneLevelHistory()
+    private let channel: MicrophoneLevelChannel?
+
+    init(channel: MicrophoneLevelChannel?) { self.channel = channel }
+
+    func measure(_ buffer: AVAudioPCMBuffer) {
+        guard let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return }
+        let total = Int(buffer.frameLength)
+        let window = 640 // 40 ms at 16 kHz
+        let now = Date().timeIntervalSince1970
+        lock.lock()
+        defer { lock.unlock() }
+        var start = 0
+        while start < total {
+            let length = min(window, total - start)
+            if length < window / 2, start > 0 { break }
+            var meanSquare: Float = 0
+            vDSP_measqv(samples + start, 1, &meanSquare, vDSP_Length(length))
+            history.push(rms: sqrtf(meanSquare), at: now)
+            start += length
+        }
+        channel?.write(history)
+    }
+
+    func reset() {
+        lock.lock()
+        defer { lock.unlock() }
+        history = MicrophoneLevelHistory()
+        channel?.write(history)
+    }
+}
+
 private actor AudioSessionCoordinator {
     static let shared = AudioSessionCoordinator()
 
@@ -138,6 +173,7 @@ final class AudioRecorder: ObservableObject {
     private var audioEngine: AVAudioEngine?
     private var inputFormat: AVAudioFormat?
     private let sink = CaptureSink()
+    private let meter = MicrophoneMeter(channel: SharedDefaults.microphoneLevel)
     /// Keeps the engine running between dictations for a background session.
     private(set) var keepsEngineWarm = false
     var onWarmEngineLost: ((StandbyEndReason) -> Void)?
@@ -580,6 +616,7 @@ final class AudioRecorder: ObservableObject {
             converter: converter,
             file: file,
             previewAudio: previewAudio,
+            meter: meter,
             vadEnabled: vadEnabled,
             speechThreshold: vadSpeechThreshold,
             silenceDuration: vadSilenceDuration,
@@ -600,6 +637,7 @@ final class AudioRecorder: ObservableObject {
         converter: AVAudioConverter,
         file: AVAudioFile,
         previewAudio: PreviewAudioBuffer,
+        meter: MicrophoneMeter,
         vadEnabled: Bool,
         speechThreshold: Float,
         silenceDuration: TimeInterval,
@@ -627,6 +665,7 @@ final class AudioRecorder: ObservableObject {
             do {
                 try file.write(from: convertedBuffer)
                 previewAudio.append(convertedBuffer)
+                meter.measure(convertedBuffer)
             } catch {
                 Task { @MainActor [weak recorder] in
                     guard let recorder, recorder.isRecording else { return }
@@ -651,6 +690,7 @@ final class AudioRecorder: ObservableObject {
     @discardableResult
     func stopRecording() -> URL? {
         sink.detach()
+        meter.reset()
         isRecording = false
         isPaused = false
         if !keepsEngineWarm || !isEngineRunning {
@@ -673,6 +713,7 @@ final class AudioRecorder: ObservableObject {
     func pauseRecording() {
         guard isRecording, !isPaused else { return }
         if keepsEngineWarm { sink.setPaused(true) } else { audioEngine?.pause() }
+        meter.reset()
         isPaused = true
     }
 

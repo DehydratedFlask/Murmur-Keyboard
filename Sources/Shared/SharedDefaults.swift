@@ -22,6 +22,10 @@ enum SharedDefaults {
 
     private static let pendingTextKey = "pendingTranscribedText"
 
+    static let microphoneLevel: MicrophoneLevelChannel? = FileManager.default
+        .containerURL(forSecurityApplicationGroupIdentifier: appGroupID)
+        .map { MicrophoneLevelChannel(url: $0.appendingPathComponent("microphone-level")) }
+
     static var keyboardHistory: KeyboardHistory? {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID)
             .map { KeyboardHistory(url: $0.appendingPathComponent("keyboard-history.json")) }
