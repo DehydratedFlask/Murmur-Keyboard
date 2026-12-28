@@ -290,13 +290,13 @@ final class ICloudSync: ObservableObject {
             if preference.id == "snippets" || preference.id == "personalDictionary" {
                 let merged: Record
                 if preference.id == "snippets" {
-                    merged = mergeCollection(local: local, base: previous, remote: remote, limit: nil) {
-                        (item: Snippet) in Self.snippetName(item.trigger)
-                    }
+                    merged = mergeCollection(local: local, base: previous, remote: remote, limit: nil,
+                                             name: { (item: Snippet) in Self.snippetName(item.trigger) },
+                                             editedAt: { _ in 0 })
                 } else {
-                    merged = mergeCollection(local: local, base: previous, remote: remote, limit: 250) {
-                        (item: PersonalDictionaryEntry) in Self.dictionaryName(item.phrase)
-                    }
+                    merged = mergeCollection(local: local, base: previous, remote: remote, limit: 250,
+                                             name: { (item: PersonalDictionaryEntry) in Self.dictionaryName(item.phrase) },
+                                             editedAt: { $0.createdAt.timeIntervalSince1970 })
                 }
                 guard preference.isValid(merged.value) else {
                     plan.oversized = true
@@ -345,13 +345,14 @@ final class ICloudSync: ObservableObject {
         trigger.folding(options: .caseInsensitive, locale: Locale(identifier: "en_US_POSIX"))
     }
 
-    /// Locale-independent so two devices agree on which spellings are the same entry.
+    /// Same folding PersonalDictionary uses to decide two spellings are one entry.
     private static func dictionaryName(_ phrase: String) -> String {
-        phrase.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+        phrase.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
     }
 
     private func mergeCollection<Item: Codable & Identifiable & Equatable>(
-        local: Data, base: Baseline?, remote: Record?, limit: Int?, name: (Item) -> String
+        local: Data, base: Baseline?, remote: Record?, limit: Int?,
+        name: (Item) -> String, editedAt: (Item) -> TimeInterval
     ) -> Record where Item.ID == UUID {
         func decode(_ data: Data?) -> [Item] {
             guard let data else { return [] }
@@ -399,7 +400,10 @@ final class ICloudSync: ObservableObject {
         for id in Set(before.keys).union(current.keys) where before[id] != current[id] {
             if base == nil && remoteVersions[id] != nil { continue }
             result[id] = current[id]
-            versions[id] = changedAt
+            // First sync has no edit clock for a snippet, and a dictionary entry
+            // is only as new as its creation. Using the sync time would beat a
+            // remote entry that was actually edited later.
+            versions[id] = base == nil ? current[id].map(editedAt) ?? 0 : changedAt
         }
 
         // Independently created entries can have different IDs but the same
