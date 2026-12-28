@@ -1,6 +1,6 @@
 <div align="center">
 
-# Murmur 3.1.3
+# Murmur 3.1.4
 
 **The voice keyboard that speaks *your* language.**
 On-device transcription with Moonshine V2, Whisper, SenseVoice or Parakeet, polished into the text you meant to write — never a verbatim dump of pauses and stutters.
@@ -28,7 +28,8 @@ Dictation apps give you a transcript. Murmur gives you a **message**:
 - Personal dictionary with preferred spellings, "sounds like" aliases, per-entry toggles
 - Snippets: expand a short trigger ("omw") into longer text while you dictate
 - Language selection or auto-detect, session duration, and a configurable history window
-- Custom iOS keyboard with microphone handoff and automatic result insertion
+- Custom iOS keyboard that dictates in place during a background session and inserts results automatically
+- A listening waveform that follows your voice
 - System-style typing: character pop-ups, accented variants, and the press
   registered on touch-down rather than on lift
 - Autocorrection that waits until you commit the word, puts the original back
@@ -75,6 +76,13 @@ handoff:
    at the original cursor, even if iOS reloaded the keyboard and the field still
    matches. If the location changed or cannot be verified, tap **Insert** within
    15 minutes. Review mode always waits for confirmation.
+6. For the next 5 minutes, **Dictate** on the keyboard starts recording right
+   where you are. Each dictation restarts that window. Change it in
+   **Settings → Session duration**, or end the session from the keyboard’s
+   sliders menu or the Dictate screen. The microphone stays on during a session,
+   and audio is saved only while you dictate. Low Power Mode or a warm iPhone
+   limits a session to 5 minutes, and after 20 idle minutes Murmur frees the
+   speech model and reloads it on the next dictation.
 
 ### Reuse a recent transcription
 
@@ -95,15 +103,31 @@ moving it to the top. Deleting a message also removes it from keyboard History.
 **Settings → Vocabulary**: add names, jargon, preferred
 capitalization (`Siobhan` ← "shiv on"). Stored locally; entries bias
 WhisperKit, optional cloud providers, and the local cleanup model.
+Murmur also corrects common misrecognitions of popular AI, tech and internet
+terms, and your own entry for the same word takes precedence.
+
+## iCloud sync
+
+Turn on **Settings → Sync settings with iCloud** to save and restore your
+settings, vocabulary and snippets through the iCloud account on your iPhone.
+Sync then runs in the background. On-device models and history stay on the
+device. **Include cloud API keys** is a separate option that shares API keys
+through iCloud Keychain. Both options are off by default.
+
+Murmur merges snippets and vocabulary entry by entry. When the same entry
+changes on both devices, the pending local edit wins on the device syncing it.
+Changing iCloud accounts turns sync off. Turn it back on and confirm before
+sharing local content with the current account. Key sharing stays off until
+you enable it separately.
 
 ## Capture, review, and recovery
 
 - Interrupted/failed recordings stay in **Saved recording** cards. Retry the same audio, keep it for later, export it, or discard it. Successful transcription removes recovery audio after history is saved.
 - Tap history to edit text, restore original recognition output or polished text, and save a confirmed spelling correction to Vocabulary. Older history remains readable; originals are available only for new dictations.
-- Moonshine V2 Tiny, Small (default) and Medium support English. SenseVoice Small supports English, Mandarin, Cantonese, Japanese and Korean. Whisper Tiny, Base and Small support 99 languages. Parakeet supports 25. Changing models filters the language menus. Murmur preserves existing model choices. Change the engine or check download status in **Settings → On-device models**. Optional cloud transcription has its own page under **Settings → Cloud dictation**.
+- Moonshine V2 Tiny, Small (default) and Medium support English. SenseVoice Small supports English, Mandarin, Cantonese, Japanese and Korean. Whisper Tiny, Base and Small support 99 languages. Parakeet supports 25. Changing models filters the language menus. Murmur preserves existing model choices. Change the engine, check download status, or delete unused downloaded models in **Settings → On-device models**. Optional cloud transcription has its own page under **Settings → Cloud dictation**.
 - Pause/resume a recording and choose **Quick message**, **Thinking time**, or **Stop manually** in Settings. Live preview shows provisional recent speech using the existing local model.
 - Open the keyboard’s sliders menu to change **Formatting style** or **Dictation language**. Enable **Review before inserting** to review or edit finished text before inserting it.
-- Add **Dictate to Clipboard**, **Capture a Voice Note**, or **Finish Dictation** in Shortcuts. Assign a capture shortcut to the Action Button; running it again during recording finishes the session. These shortcuts open Murmur and use its capture UI.
+- Add **Dictate to Clipboard**, **Capture a Voice Note**, or **Finish Dictation** in Shortcuts. Assign a capture shortcut to the Action Button; running it again during recording finishes the session. On iOS 18 and later with Live Activities on, recording starts without leaving the current app. **Dictate to Clipboard** inserts the text when the Murmur keyboard is open; otherwise Murmur opens to copy it.
 - Verbatim preserves recognition output without filler cleanup, dictionary alias replacement, or snippet expansion.
 
 ## Privacy
@@ -125,6 +149,9 @@ xcodebuild -project Murmur.xcodeproj \
   -destination 'generic/platform=iOS Simulator' \
   build
 ```
+
+iCloud sync needs the iCloud capability enabled for `com.murmurkeyboard.app`.
+The app uses iCloud key-value storage, so no iCloud container or schema is needed.
 
 ## Support
 

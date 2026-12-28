@@ -36,8 +36,20 @@ enum DarwinNotificationCenter {
         case dictationStopRequested = "com.murmur.darwin.dictationStopRequested"
         case dictationPauseRequested = "com.murmur.darwin.dictationPauseRequested"
 
+        /// App → Keyboard: the background session changed.
+        case standbyChanged = "com.murmur.darwin.standbyChanged"
+
+        /// Keyboard → App: release the background session.
+        case endStandbyRequested = "com.murmur.darwin.endStandbyRequested"
+
+        /// App → Keyboard: take over a dictation started from a shortcut.
+        case keyboardClaimRequested = "com.murmur.darwin.keyboardClaimRequested"
+
         /// Keyboard → App: keyboard setup state was reported for the current attempt.
         case keyboardSetupChanged = "com.murmur.darwin.keyboardSetupChanged"
+
+        /// Either process: a shared dictation preference changed.
+        case preferencesChanged = "com.murmur.darwin.preferencesChanged"
 
         var cfName: CFNotificationName {
             CFNotificationName(rawValue as CFString)

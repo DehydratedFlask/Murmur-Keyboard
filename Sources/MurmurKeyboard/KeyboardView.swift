@@ -1,20 +1,6 @@
 import SwiftUI
 import UIKit
 
-private let keyboardAlternateLetters: [String: [String]] = [
-    "a": ["a", "à", "á", "â", "ä", "æ", "ã", "å", "ā"],
-    "c": ["c", "ç", "ć", "č"],
-    "e": ["e", "è", "é", "ê", "ë", "ē", "ė", "ę"],
-    "i": ["i", "î", "ï", "í", "ī", "į", "ì"],
-    "l": ["l", "ł"],
-    "n": ["n", "ñ", "ń"],
-    "o": ["o", "ô", "ö", "ò", "ó", "œ", "ø", "ō", "õ"],
-    "s": ["s", "ß", "ś", "š"],
-    "u": ["u", "û", "ü", "ù", "ú", "ū"],
-    "y": ["y", "ÿ"],
-    "z": ["z", "ž", "ź", "ż"],
-]
-
 /// The main SwiftUI keyboard view — native iOS QWERTY layout with a
 /// Murmur dictation button integrated into the predictive-text row.
 struct KeyboardView: View {
@@ -34,31 +20,8 @@ struct KeyboardView: View {
         isDarkMode ? Color(red: 0.72, green: 0.66, blue: 1) : murmurAccent
     }
 
-    // MARK: - Native iOS Keyboard Layout Constants
-
-    private let keySpacing: CGFloat = 6
-    private var rowSpacing: CGFloat { verticalSizeClass == .compact ? 7 : 10 }
-    private var keyHeight: CGFloat { verticalSizeClass == .compact ? 36 : 46 }
-    private let edgePadding: CGFloat = 6
-    private let middleRowInset: CGFloat = 20
-    /// Height of Apple's predictive text / suggestion row
-    private var predictionRowHeight: CGFloat {
-        verticalSizeClass == .compact ? 30 : 36
-    }
-
-    // MARK: - Key Definitions
-
-    private static let letterRow1 = ["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"]
-    private static let letterRow2 = ["A", "S", "D", "F", "G", "H", "J", "K", "L"]
-    private static let letterRow3 = ["Z", "X", "C", "V", "B", "N", "M"]
-
-    private static let numberRow1 = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]
-    private static let numberRow2 = ["-", "/", ":", ";", "(", ")", "$", "&", "@", "\""]
-    private static let numberRow3 = [".", ",", "?", "!", "'"]
-
-    private static let symbolRow1 = ["[", "]", "{", "}", "#", "%", "^", "*", "+", "="]
-    private static let symbolRow2 = ["_", "\\", "|", "~", "<", ">", "€", "£", "¥", "•"]
-    private static let symbolRow3 = [".", ",", "?", "!", "'"]
+    private var isCompact: Bool { verticalSizeClass == .compact }
+    private var metrics: KeyboardMetrics { .metrics(compact: isCompact) }
 
     // MARK: - Body
 
@@ -72,7 +35,16 @@ struct KeyboardView: View {
                 historyPanel
             } else {
                 toolbarRow
-                keyboardRows
+                    .opacity(viewModel.isTrackpadActive ? 0 : 1)
+                    .allowsHitTesting(!viewModel.isTrackpadActive)
+                    .animation(.easeOut(duration: 0.15), value: viewModel.isTrackpadActive)
+                KeyboardPlane(
+                    model: viewModel,
+                    configuration: KeyboardPlaneConfiguration(
+                        model: viewModel, isDarkMode: isDarkMode, isCompact: isCompact
+                    )
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         // Fill the height the system gave the input view. Without this the
@@ -83,27 +55,7 @@ struct KeyboardView: View {
         // One flat keyboard surface: no inset card, so there is no seam between
         // the keys and the area around them. Key popups are drawn by the keys
         // themselves, so nothing here can clip them.
-        .animation(.snappy(duration: 0.18), value: viewModel.showNumbers)
-        .animation(.snappy(duration: 0.18), value: viewModel.showSymbols)
         .animation(.snappy(duration: 0.24), value: viewModel.showsDictationPanel)
-    }
-
-    private var keyboardRows: some View {
-        VStack(spacing: rowSpacing) {
-            Group {
-                if viewModel.showNumbers || viewModel.showSymbols {
-                    numbersOrSymbolsLayout
-                        .transition(.opacity.combined(with: .scale(scale: 0.98)))
-                } else {
-                    lettersLayout
-                        .transition(.opacity.combined(with: .scale(scale: 0.98)))
-                }
-            }
-            bottomRow
-        }
-        .padding(.horizontal, edgePadding)
-        .padding(.top, 8)
-        .padding(.bottom, 3)
     }
 
     // MARK: - Banners (error / full-access warning)
@@ -124,35 +76,58 @@ struct KeyboardView: View {
 
     // MARK: - Toolbar Row
 
+    private var showsSuggestions: Bool { !viewModel.suggestions.isEmpty }
+
     private var toolbarRow: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: showsSuggestions ? 2 : 8) {
             dictationOptionsMenu
             Button(action: viewModel.openHistory) {
                 Image(systemName: "clock.arrow.circlepath")
                     .font(.system(size: 19, weight: .medium))
                     .foregroundStyle(toolbarForeground)
-                    .frame(width: 40, height: 36)
+                    .frame(width: toolbarIconWidth, height: 36)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Dictation history")
             .accessibilityHint("Shows your five most recent saved messages.")
 
-            if let suggestion = viewModel.suggestions.first {
-                suggestionChip(suggestion)
-                    .transition(.opacity)
-                    .layoutPriority(1)
+            if showsSuggestions {
+                suggestionBar
+            } else {
+                Spacer(minLength: 8)
             }
-
-            Spacer(minLength: 8)
 
             dictationPill
                 .fixedSize()
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 4)
-        .frame(height: predictionRowHeight + 12)
+        .padding(.horizontal, showsSuggestions && !isCompact ? 8 : 16)
+        .padding(.top, isCompact ? 6 : 8)
+        .padding(.bottom, isCompact ? 6 : 4)
+        .frame(height: metrics.toolbarHeight)
+    }
+
+    private var toolbarIconWidth: CGFloat { showsSuggestions ? 34 : 40 }
+
+    /// Up to three predictions, laid out like Apple's prediction bar.
+    private var suggestionBar: some View {
+        HStack(spacing: 0) {
+            ForEach(Array(viewModel.suggestions.enumerated()), id: \.offset) { index, suggestion in
+                if index > 0 {
+                    Rectangle()
+                        .fill(toolbarForeground.opacity(0.15))
+                        .frame(width: 1, height: 20)
+                }
+                suggestionButton(suggestion)
+            }
+            // Undo stays in the leading slot however many alternatives follow.
+            if viewModel.suggestions.first?.kind == .revert {
+                ForEach(0..<max(0, 3 - viewModel.suggestions.count), id: \.self) { _ in
+                    Color.clear.frame(maxWidth: .infinity, maxHeight: dictationPillHeight)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
     }
 
     // MARK: - Recent dictations
@@ -226,6 +201,10 @@ struct KeyboardView: View {
                 }
                 .accessibilityHint("Keeps the message in History and restores Start.")
             }
+            if viewModel.standbyAvailability.canStartInPlace {
+                Button("End dictation session", systemImage: "mic.slash") { viewModel.endStandbySession() }
+                    .accessibilityHint("Releases the microphone until you start dictation again.")
+            }
             Button("Open Murmur", systemImage: "arrow.up.forward.app") { viewModel.openMurmurApp() }
             Menu("Formatting style") {
                 ForEach(SharedDefaults.formattingStyleChoices, id: \.rawValue) { style in
@@ -265,39 +244,54 @@ struct KeyboardView: View {
             Image(systemName: "slider.horizontal.3")
                 .font(.system(size: 19, weight: .semibold))
                 .foregroundStyle(toolbarForeground)
-                .frame(width: 40, height: 34)
+                .frame(width: toolbarIconWidth, height: 34)
                 .contentShape(Rectangle())
         }
         .accessibilityLabel("Dictation options")
         .accessibilityValue("\(SharedDefaults.formattingStyleTitle(viewModel.formattingStyle)), \(viewModel.dictationLanguage == "auto" ? "Automatic language" : SharedDefaults.languageNames[viewModel.dictationLanguage] ?? viewModel.dictationLanguage)")
     }
 
-    /// The correction the keyboard would make, shown before it happens — the
-    /// same job Apple's prediction bar does. Tapping it applies it immediately.
-    private func suggestionChip(_ suggestion: String) -> some View {
-        Button {
+    /// The pending autocorrection is highlighted, as on Apple's keyboard.
+    private func suggestionButton(_ suggestion: KeyboardSuggestion) -> some View {
+        let isCorrection = suggestion.kind == .correction
+        return Button {
             viewModel.applySuggestion(suggestion)
         } label: {
-            Text(suggestion)
-                .font(.system(size: 17, weight: .regular))
+            suggestionTitle(suggestion)
+                .font(.system(size: isCompact ? 15 : 16, weight: isCorrection ? .medium : .regular))
                 .foregroundStyle(toolbarForeground)
                 .lineLimit(1)
-                .minimumScaleFactor(0.75)
-                .padding(.horizontal, 12)
-                .frame(minWidth: 44, minHeight: dictationPillHeight, maxHeight: dictationPillHeight)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(
-                            isDarkMode
-                                ? Color.white.opacity(0.10)
-                                : Color.black.opacity(0.06)
-                        )
-                )
-                .contentShape(Capsule(style: .continuous))
+                .minimumScaleFactor(0.7)
+                .padding(.horizontal, 4)
+                .frame(maxWidth: .infinity, minHeight: dictationPillHeight, maxHeight: dictationPillHeight)
+                .background {
+                    if isCorrection {
+                        Capsule(style: .continuous)
+                            .fill(isDarkMode ? Color.white.opacity(0.14) : Color.white.opacity(0.7))
+                            .padding(.horizontal, 2)
+                    }
+                }
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Replace with \(suggestion)")
-        .accessibilityHint("Fixes the word you are typing.")
+        .accessibilityLabel(suggestionAccessibilityLabel(suggestion))
+    }
+
+    private func suggestionTitle(_ suggestion: KeyboardSuggestion) -> Text {
+        switch suggestion.kind {
+        case .literal: return Text("“\(suggestion.text)”")
+        case .revert: return Text("\(suggestion.text) \(Image(systemName: "arrow.uturn.backward"))")
+        case .correction, .completion, .nextWord: return Text(suggestion.text)
+        }
+    }
+
+    private func suggestionAccessibilityLabel(_ suggestion: KeyboardSuggestion) -> String {
+        switch suggestion.kind {
+        case .literal: return "Keep \(suggestion.text)"
+        case .revert: return "Undo correction and restore \(suggestion.text)"
+        case .correction, .completion: return "Replace with \(suggestion.text)"
+        case .nextWord: return "Insert \(suggestion.text)"
+        }
     }
 
     private var toolbarForeground: Color {
@@ -309,14 +303,17 @@ struct KeyboardView: View {
             viewModel.handleMurmurButtonTap(displayedSession: session)
         } label: {
             HStack(spacing: 6) {
-                Text(dictationPillTitle)
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(dictationButtonGlyph)
-                Image(systemName: viewModel.hasPendingDictation ? "checkmark" : "waveform")
+                if !compactsDictationPill {
+                    Text(dictationPillTitle)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(dictationButtonGlyph)
+                }
+                Image(systemName: viewModel.hasPendingDictation ? "checkmark" : (canDictateInPlace ? "mic.fill" : "waveform"))
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(viewModel.hasPendingDictation ? Color.white : waveformColor)
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, compactsDictationPill ? 0 : 16)
+            .frame(minWidth: compactsDictationPill ? 40 : nil)
             .frame(height: dictationPillHeight)
             .background(Capsule(style: .continuous).fill(dictationPillFill))
             .contentShape(Capsule(style: .continuous))
@@ -326,9 +323,18 @@ struct KeyboardView: View {
         .accessibilityHint(dictationButtonAccessibilityHint)
     }
 
+    /// Predictions need the width, so Start shrinks to its icon while typing.
+    private var compactsDictationPill: Bool {
+        showsSuggestions && !viewModel.hasPendingDictation && !isCompact
+    }
+
     private var dictationPillTitle: String {
         if viewModel.hasPendingDictation { return "Insert" }
-        return "Start"
+        return canDictateInPlace ? "Dictate" : "Start"
+    }
+
+    private var canDictateInPlace: Bool {
+        viewModel.hasFullAccess && viewModel.standbyAvailability.canStartInPlace
     }
 
     private var dictationPillHeight: CGFloat {
@@ -377,7 +383,7 @@ struct KeyboardView: View {
 
     private var dictationButtonAccessibilityLabel: String {
         if viewModel.hasPendingDictation { return "Insert completed dictation" }
-        return viewModel.isModelWarm ? "Start Murmur dictation" : "Murmur is warming up"
+        return canDictateInPlace ? "Dictate with Murmur" : "Start Murmur dictation"
     }
 
     private var dictationButtonAccessibilityHint: String {
@@ -386,6 +392,9 @@ struct KeyboardView: View {
         }
         if viewModel.hasPendingDictation {
             return "Puts the finished text into this field."
+        }
+        if canDictateInPlace {
+            return "Starts dictation here. Tap the checkmark to finish."
         }
         return "Opens Murmur to start the microphone. Swipe back to this app and finish from the keyboard."
     }
@@ -515,11 +524,13 @@ struct KeyboardView: View {
         case .paused:
             return "Tap play to continue this recording."
         case .recording:
+            if !viewModel.isModelWarm, let progress = viewModel.modelProgress { return progress }
             return NSLocalizedString(
                 "On-device microphone",
                 comment: "Keyboard dictation panel detail while listening"
             )
         case .processing:
+            if !viewModel.isModelWarm, let progress = viewModel.modelProgress { return progress }
             return NSLocalizedString(
                 "Turning speech into text",
                 comment: "Keyboard dictation panel detail while transcribing"
@@ -611,371 +622,6 @@ struct KeyboardView: View {
             : Color(red: 0.22, green: 0.22, blue: 0.24)
     }
 
-    // MARK: - Letters Layout (matches Apple QWERTY)
-
-    private var lettersLayout: some View {
-        VStack(spacing: rowSpacing) {
-            HStack(spacing: keySpacing) {
-                ForEach(Self.letterRow1, id: \.self) { key in
-                    letterKey(key)
-                }
-            }
-
-            HStack(spacing: keySpacing) {
-                ForEach(Self.letterRow2, id: \.self) { key in
-                    letterKey(key)
-                }
-            }
-            .padding(.horizontal, middleRowInset)
-
-            HStack(spacing: keySpacing) {
-                shiftKey
-                Spacer(minLength: 0)
-                HStack(spacing: keySpacing) {
-                    ForEach(Self.letterRow3, id: \.self) { key in
-                        letterKey(key)
-                    }
-                }
-                Spacer(minLength: 0)
-                backspaceKey
-            }
-        }
-    }
-
-    // MARK: - Numbers/Symbols Layout
-
-    private var numbersOrSymbolsLayout: some View {
-        let row1 = viewModel.showSymbols ? Self.symbolRow1 : Self.numberRow1
-        let row2 = viewModel.showSymbols ? Self.symbolRow2 : Self.numberRow2
-        let row3 = viewModel.showSymbols ? Self.symbolRow3 : Self.numberRow3
-
-        return VStack(spacing: rowSpacing) {
-            HStack(spacing: keySpacing) {
-                ForEach(row1, id: \.self) { key in
-                    characterKey(key)
-                }
-            }
-            HStack(spacing: keySpacing) {
-                ForEach(row2, id: \.self) { key in
-                    characterKey(key)
-                }
-            }
-            HStack(spacing: keySpacing) {
-                symbolToggleKey
-                Spacer(minLength: 0)
-                HStack(spacing: keySpacing) {
-                    ForEach(row3, id: \.self) { key in
-                        characterKey(key)
-                    }
-                }
-                Spacer(minLength: 0)
-                backspaceKey
-            }
-        }
-    }
-
-    // MARK: - Bottom Row
-
-    /// Equal-width side keys keep the space bar exactly centred on screen.
-    private var bottomSideKeyWidth: CGFloat { 92 }
-
-    private var bottomRow: some View {
-        HStack(spacing: keySpacing) {
-            numberToggleKey
-            spaceKey
-            if let shortcut = contextualShortcut {
-                characterKey(
-                    shortcut,
-                    fixedWidth: 42,
-                    alternatives: contextualAlternatives
-                )
-            }
-            returnKey
-        }
-    }
-
-    // MARK: - Key Views
-
-    // Every key below is a UIKit view (see KeyboardKey.swift) rather than a
-    // SwiftUI Button or a drag gesture, so a fast tap can never be dropped and
-    // the click lands on touch-down, as on Apple's keyboard.
-
-    private func letterKey(_ letter: String) -> some View {
-        let displayLetter = viewModel.isUppercase ? letter : letter.lowercased()
-        let alternatives = alternateLetters(for: displayLetter)
-        return KeyboardKey(
-            style: KeyboardKeyStyle(
-                title: displayLetter,
-                font: .systemFont(ofSize: 24, weight: .light),
-                glyphColor: keyTextUIColor,
-                capColor: letterCapUIColor,
-                pressedCapColor: letterPressedCapUIColor,
-                showsPopup: true,
-                alternatives: alternatives,
-                insertText: displayLetter,
-                isDarkMode: isDarkMode,
-                accessibilityLabel: displayLetter,
-                accessibilityHint: alternatives.isEmpty
-                    ? nil
-                    : "Touch and hold for alternate characters."
-            ),
-            onTouchDown: { viewModel.triggerLightHaptic() },
-            onInsert: { viewModel.insertAlternate($0, pressToken: $1) },
-            onSelectionChange: { viewModel.triggerSelectionHaptic() },
-            onRetract: { viewModel.retractKeyPress($0) }
-        )
-        .frame(maxWidth: .infinity)
-        .frame(height: keyHeight)
-    }
-
-    private func characterKey(
-        _ character: String,
-        fixedWidth: CGFloat? = nil,
-        alternatives: [String]? = nil
-    ) -> some View {
-        let availableAlternatives = alternatives ?? alternateSymbols(for: character)
-        return KeyboardKey(
-            style: KeyboardKeyStyle(
-                title: character,
-                font: .systemFont(ofSize: 22, weight: .regular),
-                glyphColor: keyTextUIColor,
-                capColor: letterCapUIColor,
-                pressedCapColor: letterPressedCapUIColor,
-                showsPopup: true,
-                alternatives: availableAlternatives,
-                insertText: character,
-                isDarkMode: isDarkMode,
-                accessibilityLabel: character,
-                accessibilityHint: availableAlternatives.isEmpty
-                    ? nil
-                    : "Touch and hold for alternate characters."
-            ),
-            onTouchDown: { viewModel.triggerLightHaptic() },
-            onInsert: { viewModel.insertCharacter($0, pressToken: $1) },
-            onSelectionChange: { viewModel.triggerSelectionHaptic() },
-            onRetract: { viewModel.retractKeyPress($0) }
-        )
-        .frame(maxWidth: fixedWidth == nil ? .infinity : nil)
-        .frame(width: fixedWidth)
-        .frame(height: keyHeight)
-    }
-
-    private var shiftKey: some View {
-        KeyboardKey(
-            style: KeyboardKeyStyle(
-                symbolName: shiftSymbolName,
-                glyphColor: keyTextUIColor,
-                capColor: actionCapUIColor,
-                pressedCapColor: actionPressedCapUIColor,
-                isDarkMode: isDarkMode,
-                accessibilityLabel: shiftAccessibilityLabel
-            ),
-            onTouchDown: { viewModel.triggerMediumHaptic() },
-            onTap: { viewModel.toggleShift() }
-        )
-        .frame(width: 46)
-        .frame(height: keyHeight)
-    }
-
-    private var shiftSymbolName: String {
-        if viewModel.isCapsLocked { return "capslock.fill" }
-        return viewModel.isShifted ? "shift.fill" : "shift"
-    }
-
-    private var shiftAccessibilityLabel: String {
-        if viewModel.isCapsLocked { return "Caps Lock on" }
-        return viewModel.isShifted ? "Shift on" : "Shift"
-    }
-
-    private var backspaceKey: some View {
-        KeyboardKey(
-            style: KeyboardKeyStyle(
-                symbolName: "delete.left",
-                glyphColor: keyTextUIColor,
-                capColor: actionCapUIColor,
-                pressedCapColor: actionPressedCapUIColor,
-                isDarkMode: isDarkMode,
-                accessibilityLabel: "Delete",
-                accessibilityHint: "Touch and hold to delete faster."
-            ),
-            onTouchDown: { viewModel.startContinuousDelete() },
-            onTouchEnd: { viewModel.stopContinuousDelete() }
-        )
-        .frame(width: 46)
-        .frame(height: keyHeight)
-    }
-
-    private var numberToggleKey: some View {
-        KeyboardKey(
-            style: KeyboardKeyStyle(
-                title: viewModel.showNumbers || viewModel.showSymbols ? "ABC" : "123",
-                font: .systemFont(ofSize: 16, weight: .medium),
-                glyphColor: keyTextUIColor,
-                capColor: actionCapUIColor,
-                pressedCapColor: actionPressedCapUIColor,
-                isDarkMode: isDarkMode,
-                accessibilityLabel: viewModel.showNumbers || viewModel.showSymbols
-                    ? "Letters"
-                    : "Numbers"
-            ),
-            onTouchDown: { viewModel.triggerLightHaptic() },
-            onTap: { viewModel.toggleNumbers() }
-        )
-        .frame(width: bottomSideKeyWidth)
-        .frame(height: keyHeight)
-    }
-
-    private var symbolToggleKey: some View {
-        KeyboardKey(
-            style: KeyboardKeyStyle(
-                title: viewModel.showSymbols ? "123" : "#+=",
-                font: .systemFont(ofSize: 15, weight: .medium),
-                glyphColor: keyTextUIColor,
-                capColor: actionCapUIColor,
-                pressedCapColor: actionPressedCapUIColor,
-                isDarkMode: isDarkMode,
-                accessibilityLabel: viewModel.showSymbols ? "Numbers" : "Symbols"
-            ),
-            onTouchDown: { viewModel.triggerLightHaptic() },
-            onTap: { viewModel.toggleSymbols() }
-        )
-        .frame(width: 46)
-        .frame(height: keyHeight)
-    }
-
-    private var spaceKey: some View {
-        SpaceInputButton(viewModel: viewModel)
-            .frame(maxWidth: .infinity)
-            .frame(height: keyHeight)
-            .background { keySurface() }
-    }
-
-    private var returnKey: some View {
-        KeyboardKey(
-            style: KeyboardKeyStyle(
-                title: returnKeyUsesSymbol ? "" : returnKeyTitle,
-                symbolName: returnKeyUsesSymbol ? returnKeySymbol : nil,
-                font: .systemFont(ofSize: 15.5, weight: .medium),
-                symbolPointSize: 17,
-                symbolWeight: .semibold,
-                glyphColor: returnKeyIsProminent ? .white : keyTextUIColor,
-                capColor: returnKeyIsProminent ? prominentCapUIColor : actionCapUIColor,
-                pressedCapColor: returnKeyIsProminent
-                    ? prominentPressedCapUIColor
-                    : actionPressedCapUIColor,
-                isEnabled: viewModel.returnKeyEnabled,
-                isDarkMode: isDarkMode,
-                accessibilityLabel: returnKeyTitle
-            ),
-            onTouchDown: { viewModel.triggerMediumHaptic() },
-            onTap: { viewModel.insertReturn() }
-        )
-        .frame(width: bottomSideKeyWidth)
-        .frame(height: keyHeight)
-    }
-
-    private var contextualShortcut: String? {
-        switch viewModel.keyboardType {
-        case .URL, .webSearch:
-            return "."
-        case .emailAddress:
-            return "@"
-        default:
-            return nil
-        }
-    }
-
-    private var contextualAlternatives: [String] {
-        switch viewModel.keyboardType {
-        case .URL, .webSearch:
-            return [".", ".com", ".net", ".org", ".edu"]
-        default:
-            return []
-        }
-    }
-
-    private func alternateLetters(for letter: String) -> [String] {
-        guard let values = keyboardAlternateLetters[letter.lowercased()] else {
-            return []
-        }
-        guard letter == letter.uppercased() else {
-            return values
-        }
-        return values.map { value in
-            value == "ß" ? "ẞ" : value.uppercased()
-        }
-    }
-
-    private func alternateSymbols(for symbol: String) -> [String] {
-        switch symbol {
-        case "0": return ["0", "°"]
-        case "-": return ["-", "–", "—", "•"]
-        case "/": return ["/", "\\"]
-        case "$": return ["$", "¢", "€", "£", "¥", "₩"]
-        case "&": return ["&", "§"]
-        case "\"": return ["\"", "“", "”", "„", "«", "»"]
-        case ".": return [".", "…"]
-        case ",": return [",", "„"]
-        case "?": return ["?", "¿"]
-        case "!": return ["!", "¡"]
-        case "'": return ["'", "’", "‘", "`"]
-        case "=": return ["=", "≠", "≈"]
-        case "%": return ["%", "‰"]
-        default: return []
-        }
-    }
-
-    private var returnKeyTitle: String {
-        switch viewModel.returnKeyType {
-        case .go: return "go"
-        case .google: return "Google"
-        case .join: return "join"
-        case .next: return "next"
-        case .route: return "route"
-        case .search: return "search"
-        case .send: return "send"
-        case .yahoo: return "Yahoo"
-        case .done: return "done"
-        case .continue: return "continue"
-        case .emergencyCall: return "emergency"
-        default: return "return"
-        }
-    }
-
-    private var returnKeyUsesSymbol: Bool {
-        viewModel.returnKeyType == .go || viewModel.returnKeyType == .default
-    }
-
-    private var returnKeySymbol: String {
-        viewModel.returnKeyType == .go ? "arrow.right" : "return"
-    }
-
-    private var returnKeyIsProminent: Bool {
-        switch viewModel.returnKeyType {
-        case .go, .search, .send, .done, .continue, .join, .next:
-            return true
-        default:
-            return false
-        }
-    }
-
-    @ViewBuilder
-    private func keySurface(
-        isAction: Bool = false,
-        isProminent: Bool = false
-    ) -> some View {
-        // Borderless, translucent caps sitting on the glass tray. No stroke and
-        // no drop shadow: the key reads as a tonal shift in the glass rather
-        // than a separate tile.
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        shape
-            .fill(
-                isProminent
-                    ? murmurAccent
-                    : (isAction ? actionKeyBackground : letterKeyBackground)
-            )
-    }
-
     /// On iOS 26 the system already draws the keyboard's Liquid Glass plate, so
     /// we paint nothing there and let Apple's surface (and its edge) be the
     /// only one on screen. Earlier systems get a translucent material.
@@ -1004,48 +650,6 @@ struct KeyboardView: View {
             : Color.white.opacity(0.62)
     }
 
-    /// Modifier keys: the faintest possible tint difference, no outline.
-    private var actionKeyBackground: Color {
-        isDarkMode
-            ? Color(white: 0.22)
-            : Color.black.opacity(0.05)
-    }
-
-    // The UIKit keys take their colours directly, so the same palette is
-    // published once in Color and once in UIColor.
-
-    private var keyTextUIColor: UIColor {
-        isDarkMode ? .white : .black
-    }
-
-    private var letterCapUIColor: UIColor {
-        UIColor(letterKeyBackground)
-    }
-
-    private var letterPressedCapUIColor: UIColor {
-        isDarkMode
-            ? UIColor(white: 0.46, alpha: 1)
-            : UIColor.black.withAlphaComponent(0.12)
-    }
-
-    private var actionCapUIColor: UIColor {
-        UIColor(actionKeyBackground)
-    }
-
-    private var actionPressedCapUIColor: UIColor {
-        isDarkMode
-            ? UIColor(white: 0.39, alpha: 1)
-            : UIColor.black.withAlphaComponent(0.14)
-    }
-
-    private var prominentCapUIColor: UIColor {
-        UIColor(murmurAccent)
-    }
-
-    private var prominentPressedCapUIColor: UIColor {
-        UIColor(murmurAccent).withAlphaComponent(0.82)
-    }
-
     /// Shared Liquid Glass chrome for the microphone, panel controls and other
     /// small controls, so they read as the same material as the tray.
     @ViewBuilder
@@ -1068,164 +672,14 @@ struct KeyboardView: View {
     }
 }
 
-/// A control whose touch area reaches into the gap around it, so the space bar
-/// has no dead strip beside it either. Matches the key caps' hit slop.
-private final class SlopButton: UIButton {
-    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        bounds.insetBy(dx: -5, dy: -5).contains(point)
-    }
-}
-
-private struct SpaceInputButton: UIViewRepresentable {
-    let viewModel: KeyboardViewModel
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(viewModel: viewModel)
-    }
-
-    func makeUIView(context: Context) -> UIButton {
-        let button = SlopButton(type: .custom)
-        button.setTitle("Murmur", for: .normal)
-        // Dynamic system label colour, so the space bar follows light/dark
-        // instead of being pinned to black.
-        button.setTitleColor(.label, for: .normal)
-        button.titleLabel?.font = .systemFont(ofSize: 17)
-        button.backgroundColor = .clear
-        button.accessibilityLabel = "Space"
-        button.accessibilityHint =
-            "Touch and hold, then drag to move the cursor."
-        button.addTarget(
-            context.coordinator,
-            action: #selector(Coordinator.pressSpace),
-            for: .touchDown
-        )
-        button.addTarget(
-            context.coordinator,
-            action: #selector(Coordinator.insertSpace),
-            for: .touchUpInside
-        )
-
-        let longPress = UILongPressGestureRecognizer(
-            target: context.coordinator,
-            action: #selector(Coordinator.handleTrackpad(_:))
-        )
-        longPress.minimumPressDuration = 0.35
-        longPress.cancelsTouchesInView = true
-        button.addGestureRecognizer(longPress)
-        return button
-    }
-
-    func updateUIView(_ button: UIButton, context: Context) {
-        button.setTitleColor(.label, for: .normal)
-        if !context.coordinator.isTracking {
-            button.setTitle("Murmur", for: .normal)
-        }
-    }
-
-    @MainActor
-    final class Coordinator: NSObject {
-        let viewModel: KeyboardViewModel
-        var isTracking = false
-        private var lastOffset = 0
-        private var trackingStartX: CGFloat = 0
-
-        init(viewModel: KeyboardViewModel) {
-            self.viewModel = viewModel
-        }
-
-        @objc func pressSpace() {
-            viewModel.triggerLightHaptic()
-        }
-
-        @objc func insertSpace() {
-            viewModel.insertSpace()
-        }
-
-        @objc func handleTrackpad(_ recognizer: UILongPressGestureRecognizer) {
-            guard let button = recognizer.view as? UIButton else { return }
-            switch recognizer.state {
-            case .began:
-                isTracking = true
-                lastOffset = 0
-                trackingStartX = recognizer.location(in: button).x
-                button.setTitle("", for: .normal)
-            case .changed:
-                let currentX = recognizer.location(in: button).x
-                let offset = Int((currentX - trackingStartX) / 12)
-                let delta = offset - lastOffset
-                if delta != 0 {
-                    viewModel.moveCursor(byCharacterOffset: delta)
-                    lastOffset = offset
-                }
-            case .ended, .cancelled, .failed:
-                isTracking = false
-                lastOffset = 0
-                trackingStartX = 0
-                button.setTitle("Murmur", for: .normal)
-            default:
-                break
-            }
-        }
-    }
-}
-
-private struct InputModeSwitchButton: UIViewRepresentable {
-    let viewModel: KeyboardViewModel
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(viewModel: viewModel)
-    }
-
-    func makeUIView(context: Context) -> UIButton {
-        let button = UIButton(type: .system)
-        button.setImage(
-            UIImage(systemName: "globe")?
-                .withConfiguration(UIImage.SymbolConfiguration(pointSize: 16, weight: .medium)),
-            for: .normal
-        )
-        button.tintColor = .secondaryLabel
-        button.accessibilityLabel = "Switch keyboard"
-        button.accessibilityHint = "Touch and hold to choose a keyboard."
-        button.addTarget(
-            context.coordinator,
-            action: #selector(Coordinator.forwardInputModeEvent(_:event:)),
-            for: .allTouchEvents
-        )
-        return button
-    }
-
-    func updateUIView(_ button: UIButton, context: Context) {
-        button.tintColor = .secondaryLabel
-    }
-
-    @MainActor
-    final class Coordinator: NSObject {
-        let viewModel: KeyboardViewModel
-
-        init(viewModel: KeyboardViewModel) {
-            self.viewModel = viewModel
-        }
-
-        @objc func forwardInputModeEvent(_ sender: UIButton, event: UIEvent) {
-            viewModel.handleInputModeList(from: sender, with: event)
-        }
-    }
-}
-
 // MARK: - Listening Waveform
 
-/// A calm, level-independent waveform for the dictation panel. The keyboard
-/// extension cannot read the microphone (the container app owns it), so the
-/// bars animate on a fixed envelope shaped like a spoken phrase.
+/// Bars driven by the microphone loudness the app shares while recording.
 private struct ListeningWaveform: View {
     let isActive: Bool
     let tint: Color
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private static let amplitudes: [CGFloat] = [
-        0.20, 0.42, 0.26, 0.58, 0.78, 0.95, 0.38, 0.68, 0.54, 0.30, 0.18, 0.40,
-    ]
 
     private let barWidth: CGFloat = 7
     private let barSpacing: CGFloat = 6
@@ -1233,33 +687,23 @@ private struct ListeningWaveform: View {
 
     var body: some View {
         TimelineView(
-            .animation(minimumInterval: 1.0 / 24.0, paused: !isActive || reduceMotion)
+            .animation(minimumInterval: reduceMotion ? 0.25 : 1.0 / 30.0, paused: !isActive)
         ) { timeline in
-            let time = timeline.date.timeIntervalSinceReferenceDate
+            let levels = isActive
+                ? SharedDefaults.microphoneLevel?.read()?.visibleLevels(at: timeline.date.timeIntervalSince1970)
+                : nil
             HStack(alignment: .center, spacing: barSpacing) {
-                ForEach(Self.amplitudes.indices, id: \.self) { index in
+                ForEach(0..<MicrophoneLevelHistory.count, id: \.self) { index in
                     Capsule(style: .continuous)
                         .fill(tint)
-                        .frame(width: barWidth, height: barHeight(index: index, time: time))
+                        .frame(width: barWidth, height: 7 + CGFloat(levels?[index] ?? 0) * (stripHeight - 7))
                 }
             }
             .frame(height: stripHeight)
+            .animation(reduceMotion ? nil : .linear(duration: 0.08), value: levels)
         }
         .frame(height: stripHeight)
         .accessibilityHidden(true)
-    }
-
-    private func barHeight(index: Int, time: TimeInterval) -> CGFloat {
-        let envelope = Self.amplitudes[index]
-        guard isActive, !reduceMotion else {
-            return 9 + envelope * 36
-        }
-        let phase = Double(index) * 0.9
-        let wave = 0.5
-            + 0.30 * sin(time * 3.4 + phase)
-            + 0.20 * sin(time * 1.9 + phase * 1.7)
-        let clamped = min(max(wave, 0.05), 1.0)
-        return 9 + envelope * 47 * (0.35 + 0.65 * CGFloat(clamped))
     }
 }
 

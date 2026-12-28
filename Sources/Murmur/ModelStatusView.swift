@@ -89,3 +89,50 @@ struct ModelChoices: View {
         }
     }
 }
+
+struct DownloadedModelsSection: View {
+    @ObservedObject var service: TranscriptionService
+    let isBusy: Bool
+    let requestDeletion: (DownloadedModel) -> Void
+
+    var body: some View {
+        Section {
+            if service.downloadedModels.isEmpty {
+                Text("No models downloaded yet")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(service.downloadedModels) { model in
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(model.selection.label).font(.body.weight(.medium))
+                        Text(ByteCountFormatter.string(fromByteCount: model.bytes, countStyle: .file))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if service.isModelInUse(model.selection) {
+                        Text("In use")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    } else if service.deletingModel == model.selection {
+                        ProgressView().accessibilityLabel("Deleting \(model.selection.label)")
+                    } else {
+                        Button(role: .destructive) {
+                            requestDeletion(model)
+                        } label: {
+                            Image(systemName: "trash")
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(isBusy || service.deletingModel != nil)
+                        .accessibilityLabel("Delete \(model.selection.label)")
+                    }
+                }
+                .frame(minHeight: 44)
+            }
+        } header: {
+            Text("Downloaded models")
+        } footer: {
+            Text("Delete models you aren’t using to free storage. To delete the model in use, choose another model first. Select a deleted model to download it again.")
+        }
+    }
+}

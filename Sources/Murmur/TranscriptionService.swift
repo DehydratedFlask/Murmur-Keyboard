@@ -13,6 +13,8 @@ final class TranscriptionService: ObservableObject {
     @Published private(set) var readinessStage: ModelReadinessStage = .unloaded
     @Published private(set) var downloadFraction: Double?
     @Published private(set) var cachedModelBytes: Int64 = 0
+    @Published private(set) var downloadedModels: [DownloadedModel] = []
+    @Published private(set) var deletingModel: ModelSelection?
     @Published var selectedModel: WhisperModel {
         didSet {
             guard selectedModel != oldValue else { return }
@@ -27,6 +29,8 @@ final class TranscriptionService: ObservableObject {
     private var policy: ModelSchedulingPolicy<ModelSelection>
     private var activeSelection: ModelSelection?
     private var failedSelection: ModelSelection?
+    private var loadingSelection: ModelSelection?
+    private var storageRefreshID = 0
     private var loadTask: Task<Void, Never>?
     private var loadID: UUID?
     private var wantsModelLoaded = false
@@ -48,10 +52,7 @@ final class TranscriptionService: ObservableObject {
         selectedModel = model
         policy = ModelSchedulingPolicy(selection: ModelSelection(engine: engine, whisperModel: model))
         publishSelection(selection)
-        Task { [weak self, runtime] in
-            let bytes = await runtime.cachedBytes()
-            self?.cachedModelBytes = bytes
-        }
+        Task { [weak self] in await self?.refreshStorage() }
     }
 
     var selection: ModelSelection {
@@ -107,6 +108,7 @@ final class TranscriptionService: ObservableObject {
     func loadModel() async {
         wantsModelLoaded = true
         failedSelection = nil
+        if let cancelled = loadTask, cancelled.isCancelled { await cancelled.value }
         startLoadingIfNeeded()
         await loadTask?.value
     }
@@ -143,6 +145,7 @@ final class TranscriptionService: ObservableObject {
             }
             let operationID = UUID()
             loadID = operationID
+            loadingSelection = target
             modelState = .loading
             activeModelLabel = nil
             report(.init(stage: .checkingCache), for: target)
@@ -163,6 +166,8 @@ final class TranscriptionService: ObservableObject {
                 guard target == policy.effectiveSelection, wantsModelLoaded else {
                     loadID = nil
                     await runtime.unload()
+                    loadingSelection = nil
+                    await refreshStorage()
                     policy.release()
                     continue
                 }
@@ -175,7 +180,8 @@ final class TranscriptionService: ObservableObject {
                 downloadFraction = nil
                 loadID = nil
                 readinessChanged(true, nil)
-                cachedModelBytes = await runtime.cachedBytes()
+                loadingSelection = nil
+                await refreshStorage()
                 policy.release()
                 if target != policy.effectiveSelection { continue }
                 return
@@ -183,6 +189,7 @@ final class TranscriptionService: ObservableObject {
                 loadID = nil
                 await runtime.unload()
                 activeSelection = nil
+                loadingSelection = nil
                 activeModelLabel = nil
                 downloadFraction = nil
                 loadingProgress = ""
@@ -190,19 +197,21 @@ final class TranscriptionService: ObservableObject {
                 if error is CancellationError || !wantsModelLoaded {
                     modelState = .unloaded
                     readinessStage = .unloaded
+                    await refreshStorage()
                     policy.release()
                     return
                 }
                 // A failure for a superseded choice must not poison the newest
                 // selection. Retry only that new choice, never an endless loop.
                 if target != policy.effectiveSelection {
+                    await refreshStorage()
                     policy.release()
                     continue
                 }
                 failedSelection = target
                 modelState = .error(Self.modelErrorMessage(error))
                 readinessStage = .failed
-                cachedModelBytes = await runtime.cachedBytes()
+                await refreshStorage()
                 policy.release()
                 if target != policy.effectiveSelection { continue }
                 return
@@ -243,6 +252,40 @@ final class TranscriptionService: ObservableObject {
         readinessChanged(false, nil)
         // An explicit new load request arriving during unload is honored later.
         if wantsModelLoaded { Task { [weak self] in self?.startLoadingIfNeeded() } }
+    }
+
+    func refreshStorage() async {
+        storageRefreshID += 1
+        let refreshID = storageRefreshID
+        let snapshot = await runtime.storage()
+        guard refreshID == storageRefreshID else { return }
+        downloadedModels = snapshot.models
+        cachedModelBytes = snapshot.totalBytes
+    }
+
+    /// The selected, capture-pinned, loaded and loading models keep their files.
+    func isModelInUse(_ model: ModelSelection) -> Bool {
+        model == policy.desiredSelection || model == policy.effectiveSelection
+            || model == activeSelection || model == loadingSelection
+    }
+
+    /// Deletes an unused model under the same gate as loading. A selection of
+    /// this model made during deletion waits and then downloads it again.
+    func deleteDownloadedModel(_ model: ModelSelection) async throws {
+        guard !isModelInUse(model) else { throw ModelDeletionError.inUse(model.label) }
+        guard deletingModel == nil else { throw ModelDeletionError.busy }
+        deletingModel = model
+        defer { deletingModel = nil }
+        try await acquire(.maintenance)
+        defer { policy.release() }
+        guard !isModelInUse(model) else { throw ModelDeletionError.inUse(model.label) }
+        do {
+            try await runtime.deleteModel(model)
+        } catch {
+            await refreshStorage()
+            throw error
+        }
+        await refreshStorage()
     }
 
     func transcribe(audioURL: URL, languageCode: String?) async throws -> String {

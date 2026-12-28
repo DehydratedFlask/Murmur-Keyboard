@@ -8,15 +8,24 @@ struct DictateView: View {
     let showSettings: () -> Void
     @AppStorage("formattingSurface", store: SharedDefaults.suite) private var formatting = DictationSurface.automatic.rawValue
     @AppStorage("dictationAutoDetectLanguage", store: SharedDefaults.suite) private var automaticLanguage = true
+    @AppStorage(CloudSettings.enabledKey) private var cloudDictationEnabled = false
+    @AppStorage(CloudSettings.providerKey) private var cloudProviderRaw = CloudProvider.groq.rawValue
     @State private var selectedLanguageCode = SharedDefaults.selectedLanguages.first ?? "en"
+    @State private var transcriptionRoute = CloudTranscriptionService.settings.route
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 VStack(alignment: .leading, spacing: 12) {
-                    if CloudTranscriptionService.isReady {
-                        Label("Dictating with \(CloudTranscriptionService.selectedProvider.displayName) · On-device fallback", systemImage: "cloud")
+                    switch transcriptionRoute {
+                    case .cloud(let provider, _, _):
+                        Label("Dictating with \(provider.displayName) · On-device fallback", systemImage: "cloud")
                             .font(.subheadline.weight(.medium))
+                    case .missingAPIKey(let provider):
+                        Label("Dictating on-device · No \(provider.displayName) API key", systemImage: "icloud.slash")
+                            .font(.subheadline.weight(.medium))
+                    case .onDevice:
+                        EmptyView()
                     }
                     ModelStatusView(service: capture.transcriptionService)
                 }
@@ -25,6 +34,10 @@ struct DictateView: View {
 
                 if capture.recorder.isRecording {
                     CaptureControlsView(capture: capture)
+                    if capture.isShortcutCapture, !capture.isDictationFromKeyboard {
+                        Text("You can go back to your app. Run the shortcut again to finish.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                 } else if capture.isProcessing {
                     VStack(alignment: .leading, spacing: 14) {
                         HStack(spacing: 12) {
@@ -60,6 +73,8 @@ struct DictateView: View {
                     }
                 }
 
+                StandbyCard(capture: capture)
+
                 if let latest = capture.store.entries.first {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
@@ -93,8 +108,20 @@ struct DictateView: View {
         }
         .background(Color(.systemGroupedBackground))
         .murmurTabBarClearance()
-        .onAppear { selectedLanguageCode = SharedDefaults.selectedLanguages.first ?? "en" }
+        .onAppear {
+            selectedLanguageCode = SharedDefaults.selectedLanguages.first ?? "en"
+            transcriptionRoute = CloudTranscriptionService.settings.route
+        }
+        .onChange(of: cloudDictationEnabled) { transcriptionRoute = CloudTranscriptionService.settings.route }
+        .onChange(of: cloudProviderRaw) { transcriptionRoute = CloudTranscriptionService.settings.route }
+        .onReceive(NotificationCenter.default.publisher(for: CloudSettings.apiKeyDidChange)) { _ in
+            transcriptionRoute = CloudTranscriptionService.settings.route
+        }
         .onChange(of: transcription.selectedEngine) { selectedLanguageCode = SharedDefaults.selectedLanguages.first ?? "en" }
+        .onReceive(NotificationCenter.default.publisher(for: .murmurPreferencesRestored)) { _ in
+            selectedLanguageCode = SharedDefaults.selectedLanguages.first ?? "en"
+            transcriptionRoute = CloudTranscriptionService.settings.route
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             selectedLanguageCode = SharedDefaults.selectedLanguages.first ?? "en"
         }
@@ -138,6 +165,50 @@ struct DictateView: View {
     private var languageTitle: String {
         if automaticLanguage && SharedDefaults.languageNames.count > 1 { return "Auto language" }
         return DictationLanguage.named(selectedLanguageCode)?.name ?? "English"
+    }
+}
+
+private struct StandbyCard: View {
+    @ObservedObject var capture: CaptureCoordinator
+    @AppStorage("dictationSessionDuration") private var durationRaw = DictationSessionDuration.fiveMinutes.rawValue
+
+    private var duration: DictationSessionDuration {
+        DictationSessionDuration(rawValue: durationRaw) ?? .fiveMinutes
+    }
+
+    var body: some View {
+        if duration != .immediate || capture.standby.isActive { card }
+    }
+
+    private var card: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let expiry = capture.standby.expiresAt {
+                Label("Keyboard dictation is ready", systemImage: "mic.circle.fill")
+                    .font(.headline)
+                Text("Tap Dictate on the Murmur keyboard in any app. The microphone stays on, and audio is only saved while you dictate.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                if !capture.standby.isBusy {
+                    HStack(spacing: 4) {
+                        Text("Ends in")
+                        Text(timerInterval: min(Date(), expiry)...expiry, countsDown: true).monospacedDigit()
+                    }
+                    .font(.footnote).foregroundStyle(.secondary)
+                }
+                Button("End session", systemImage: "mic.slash") { capture.endStandby(.userEnded) }
+                    .buttonStyle(.bordered)
+            } else if duration != .immediate {
+                Label("Keyboard dictation session", systemImage: "keyboard")
+                    .font(.headline)
+                Text("Keep the microphone ready for \(duration.title) so you can dictate from the keyboard without coming back here.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                Button(capture.isStartingStandby ? "Starting…" : "Start session", systemImage: "mic") { capture.startStandby() }
+                    .buttonStyle(.bordered)
+                    .disabled(capture.isStartingStandby || capture.recorder.isRecording || capture.isProcessing || capture.captureStartPending)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
     }
 }
 

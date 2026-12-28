@@ -9,59 +9,107 @@ struct MurmurDictationAttributes: ActivityAttributes, Sendable {
         /// When dictation started; the island renders a live timer from this.
         var startedAt: Date
         var isPaused: Bool = false
+        /// Set while the background session waits for the next dictation.
+        var standbyUntil: Date? = nil
+        /// Set for dictation started from the Action Button or Shortcuts.
+        var shortcut: ShortcutPhase? = nil
+    }
+
+    enum ShortcutPhase: String, Codable, Sendable {
+        case listening, transcribing, copyPending
     }
 
     /// Shown on the Lock Screen / expanded island.
     var title: String
 }
 
-/// Starts and stops the Live Activity shown in the Dynamic Island while Murmur
-/// is recording, so the timer stays visible even in the app you swiped back to.
+/// One Live Activity covers a whole background session. iOS only lets an app
+/// start an activity in the foreground or from a LiveActivityIntent, so later
+/// dictations update this one.
 @MainActor
 enum MurmurDictationLiveActivity {
+    private typealias State = MurmurDictationAttributes.ContentState
+    private static var desired: State?
+    private static var updateTask: Task<Void, Never>?
 
-    static func start() {
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+    @discardableResult
+    static func start(shortcut: Bool = false) -> Bool {
+        show(State(startedAt: Date(), shortcut: shortcut ? .listening : nil))
+        return isRunning
+    }
 
-        // Never stack activities if a start is requested twice.
-        endAllImmediately()
+    static var isEnabled: Bool { ActivityAuthorizationInfo().areActivitiesEnabled }
 
-        let attributes = MurmurDictationAttributes(title: "Murmur is listening")
-        let content = ActivityContent(
-            state: MurmurDictationAttributes.ContentState(startedAt: Date()),
-            staleDate: Date().addingTimeInterval(15 * 60)
-        )
+    static var isRunning: Bool { desired != nil && !liveActivities.isEmpty }
 
-        do {
-            _ = try Activity.request(attributes: attributes, content: content)
-        } catch {
-            print("[Murmur] Could not start Live Activity: \(error.localizedDescription)")
-        }
+    @discardableResult
+    static func showShortcut(_ phase: MurmurDictationAttributes.ShortcutPhase, adopt: Bool = false) -> Bool {
+        guard var state = desired, adopt || state.shortcut != nil else { return false }
+        state.shortcut = phase
+        state.standbyUntil = nil
+        state.isPaused = false
+        show(state)
+        return isRunning
+    }
+
+    static func showStandby(until expiry: Date) {
+        show(State(startedAt: Date(), standbyUntil: expiry))
     }
 
     static func end() {
-        Task {
-            for activity in Activity<MurmurDictationAttributes>.activities {
-                await activity.end(nil, dismissalPolicy: .immediate)
-            }
-        }
+        desired = nil
+        schedule()
     }
 
     static func setPaused(_ paused: Bool) {
-        Task {
-            for activity in Activity<MurmurDictationAttributes>.activities {
-                var state = activity.content.state
-                state.isPaused = paused
-                await activity.update(ActivityContent(state: state, staleDate: Date().addingTimeInterval(15 * 60)))
-            }
-        }
+        guard var state = desired, state.standbyUntil == nil else { return }
+        state.isPaused = paused
+        show(state)
     }
 
     /// Clears anything left over from a previous run (for example if the app was
     /// killed mid-recording).
     static func endAllImmediately() {
-        for activity in Activity<MurmurDictationAttributes>.activities {
-            Task { await activity.end(nil, dismissalPolicy: .immediate) }
+        end()
+    }
+
+    private static func show(_ state: State) {
+        desired = state
+        if liveActivities.isEmpty {
+            guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+            do {
+                _ = try Activity.request(
+                    attributes: MurmurDictationAttributes(title: "Murmur is listening"),
+                    content: content(for: state)
+                )
+            } catch {
+                print("[Murmur] Could not start Live Activity: \(error.localizedDescription)")
+            }
+            return
+        }
+        schedule()
+    }
+
+    private static var liveActivities: [Activity<MurmurDictationAttributes>] {
+        Activity<MurmurDictationAttributes>.activities.filter { $0.activityState == .active || $0.activityState == .stale }
+    }
+
+    private static func content(for state: State) -> ActivityContent<State> {
+        ActivityContent(state: state, staleDate: state.standbyUntil ?? Date().addingTimeInterval(15 * 60))
+    }
+
+    /// Applies the latest state in order, so a late end cannot remove a newer start.
+    private static func schedule() {
+        let previous = updateTask
+        updateTask = Task {
+            await previous?.value
+            for activity in liveActivities {
+                if let desired {
+                    await activity.update(content(for: desired))
+                } else {
+                    await activity.end(nil, dismissalPolicy: .immediate)
+                }
+            }
         }
     }
 }

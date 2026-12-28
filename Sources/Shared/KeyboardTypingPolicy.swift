@@ -8,6 +8,7 @@ struct KeyboardTypingPolicy {
 
     private var vocabulary: [String: String] = [:]
     private var protectedWords: Set<String> = []
+    private var protectedSpellings: [String: String] = [:]
 
     /// Prepare outside touch delivery. First entry wins, so duplicate aliases
     /// have a stable result, and contacts / user spellings remain authoritative.
@@ -18,6 +19,19 @@ struct KeyboardTypingPolicy {
             if vocabulary[key] == nil { vocabulary[key] = entry.replacement }
             protectedWords.insert(entry.replacement.lowercased())
         }
+    }
+
+    /// Keeps the spellings the user's text replacements produce.
+    init(protecting words: some Sequence<String>) {
+        for word in words where Self.isWord(word) {
+            let key = word.lowercased()
+            if protectedWords.insert(key).inserted { protectedSpellings[key] = word }
+        }
+    }
+
+    /// The spelling a replacement produces for this word.
+    func protectedSpelling(of word: String) -> String? {
+        protectedSpellings[word.lowercased()]
     }
 
     func correction(for word: String) -> String? {
@@ -35,6 +49,12 @@ struct KeyboardTypingPolicy {
               let replacement = Self.knownCorrections[lower]
         else { return nil }
         return Self.applyCase(of: word, to: replacement)
+    }
+
+    /// Whether the user's own vocabulary claims this spelling.
+    func isUserWord(_ word: String) -> Bool {
+        let lower = word.lowercased()
+        return protectedWords.contains(lower) || vocabulary[lower] != nil
     }
 
     static func trailingWord(in context: String) -> String? {

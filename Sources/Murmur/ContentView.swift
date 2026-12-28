@@ -107,7 +107,7 @@ struct ContentView: View {
 
             NavigationStack {
                 SettingsView(transcriptionService: transcriptionService, store: store,
-                             snippetStore: capture.snippetStore)
+                             snippetStore: capture.snippetStore, iCloudSync: capture.iCloudSync)
             }
             .tabItem { Label("Settings", systemImage: "gearshape") }
             .tag(MurmurTab.settings)
@@ -188,9 +188,6 @@ struct ContentView: View {
             checkKeyboardEnabled()
             openRequestedEditor()
         }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
-            capture.handleMemoryWarning()
-        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             checkKeyboardEnabled()
         }
@@ -198,12 +195,8 @@ struct ContentView: View {
             // Immediate check on activation
             checkKeyboardEnabled()
             capture.finishClipboardDeliveryIfPossible()
+            if capture.isShortcutCapture { selectedTab = .dictate }
             openRequestedEditor()
-            // Freshly used app: reopen the warm window so the keyboard can ask
-            // for dictation without a redirect while this process is alive.
-            SharedDefaults.extendWarmSession(
-                minutes: MurmurPreferences.sessionDuration.minutes
-            )
             // Restore model-ready flag for the keyboard extension
             if transcriptionService.modelState == .loaded {
                 SharedDefaults.setModelReady(true, progressText: nil)
@@ -214,22 +207,9 @@ struct ContentView: View {
                 checkKeyboardEnabled()
             }
         }
-        .onChange(of: appState.shouldStartDictation) { capture.handleStartDictationRequest() }
-        .onChange(of: appState.shouldStopDictation) {
-            guard appState.shouldStopDictation else { return }
-            appState.shouldStopDictation = false
-            capture.handleKeyboardStopRequest()
-        }
-        .onChange(of: appState.captureRequest?.id) { capture.handleCaptureRequest() }
         .onChange(of: appState.editEntryID) { openRequestedEditor() }
-        .onChange(of: appState.pauseRequest) {
-            guard let paused = appState.pauseRequest else { return }
-            appState.pauseRequest = nil
-            capture.setRecordingPaused(paused)
-        }
-        .onChange(of: appState.pauseRequestSequence) {
-            guard let paused = SharedDefaults.consumePauseRequest(sessionID: capture.keyboardDictationSessionID) else { return }
-            capture.setRecordingPaused(paused)
+        .onChange(of: capture.isShortcutCapture) { _, active in
+            if active { selectedTab = .dictate }
         }
         .onChange(of: store.entries.count) { openRequestedEditor() }
         .onReceive(store.$lastError) { error in
@@ -267,9 +247,16 @@ struct ContentView: View {
 
                             Text(recorder.isPaused
                                  ? "Recording is paused. Tap play on the keyboard to resume."
+                                 : capture.isShortcutCapture
+                                 ? "Murmur keeps recording in the background. Run the shortcut again to finish."
                                  : "Murmur keeps recording in the background. Tap the checkmark on the keyboard to finish.")
                                 .foregroundStyle(.secondary)
                                 .multilineTextAlignment(.center)
+                            if capture.standby.isActive {
+                                Text("After this, Dictate on the keyboard works without opening Murmur for \(MurmurPreferences.sessionDuration.title).")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.center)
+                            }
                             CaptureControlsView(capture: capture)
                         } else {
                             ProgressView(capture.isProcessing ? "Finishing your text…" : "Starting microphone…")
@@ -697,8 +684,10 @@ struct SettingsView: View {
     @AppStorage("recordingSilenceMode") private var silenceModeRaw = RecordingSilenceMode.thinkingTime.rawValue
     @AppStorage("livePreviewEnabled") private var livePreviewEnabled = false
     @AppStorage("reviewBeforeInsertion", store: SharedDefaults.suite) private var reviewBeforeInsertion = false
+    @AppStorage("dictationSessionDuration") private var sessionDurationRaw = DictationSessionDuration.fiveMinutes.rawValue
     @State private var keyHapticsEnabled = SharedDefaults.isKeyHapticsEnabled()
     @ObservedObject var snippetStore: SnippetStore
+    let iCloudSync: ICloudSync
     @State private var selectedLanguageCodes: [String] = MurmurPreferences.selectedLanguageCodes
     @Environment(\.openURL) private var openURL
 
@@ -772,6 +761,12 @@ struct SettingsView: View {
 
     var body: some View {
         List {
+            ICloudSyncSection(
+                sync: iCloudSync,
+                syncLabel: settingsRow(icon: "icloud.fill", color: .cyan, title: "Sync settings with iCloud"),
+                apiKeyLabel: settingsRow(icon: "key.fill", color: .gray, title: "Include cloud API keys")
+            )
+
             Section {
                 NavigationLink {
                     LanguageView()
@@ -811,6 +806,12 @@ struct SettingsView: View {
             }
 
             Section("Keyboard") {
+                NavigationLink {
+                    SessionDurationView()
+                } label: {
+                    settingsRow(icon: "mic.circle.fill", color: .indigo, title: "Session duration",
+                                value: (DictationSessionDuration(rawValue: sessionDurationRaw) ?? .fiveMinutes).title)
+                }
                 Toggle(isOn: $keyHapticsEnabled) {
                     settingsRow(
                         icon: "hand.tap.fill",
@@ -915,8 +916,13 @@ struct SettingsView: View {
                     )
                 }
                 DisclosureGroup {
-                    Text("Add Dictate to Clipboard or Capture a Voice Note in Shortcuts, then assign it to the Action Button. Run it again to finish. Clipboard capture copies the text when Murmur is active.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("In iPhone Settings, open Action Button, choose Shortcut, and pick Dictate to Clipboard or Capture a Note under Murmur. Press once to start dictating and again to finish.")
+                        Text("With the Murmur keyboard open, Dictate to Clipboard inserts your text. Anywhere else, Murmur opens and copies it so you can go back and paste.")
+                        Text("If you add one of these to your own shortcut, turn off Open When Run so dictation starts in the app you are using.")
+                        Text("Keep Live Activities on for Murmur so dictation can start without opening the app.")
+                    }
+                    .font(.footnote).foregroundStyle(.secondary)
                 } label: {
                     settingsRow(icon: "bolt.fill", color: .orange, title: "Action Button & Shortcuts")
                 }
@@ -961,12 +967,22 @@ struct SettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             selectedLanguageCodes = MurmurPreferences.selectedLanguageCodes
         }
+        .onReceive(NotificationCenter.default.publisher(for: .murmurPreferencesRestored)) { _ in
+            selectedLanguageCodes = MurmurPreferences.selectedLanguageCodes
+            keyHapticsEnabled = SharedDefaults.isKeyHapticsEnabled()
+        }
     }
 }
 
 private struct ModelSettingsView: View {
     @EnvironmentObject private var capture: CaptureCoordinator
     @ObservedObject var transcriptionService: TranscriptionService
+    @State private var modelToDelete: DownloadedModel?
+    @State private var deletionError: String?
+
+    private var isModelBusy: Bool {
+        transcriptionService.modelState == .loading || transcriptionService.isTranscribing || capture.recorder.isRecording || capture.captureStartPending || capture.isProcessing
+    }
 
     var body: some View {
         List {
@@ -983,6 +999,8 @@ private struct ModelSettingsView: View {
                 Text("Choose a model to download for offline dictation. Whisper also uses your vocabulary hints during recognition.")
             }
 
+            DownloadedModelsSection(service: transcriptionService, isBusy: isModelBusy) { modelToDelete = $0 }
+
             Section("Model status") {
                 ModelStatusView(service: transcriptionService)
                 Button("Reload Model") {
@@ -991,31 +1009,64 @@ private struct ModelSettingsView: View {
                         await transcriptionService.loadModel()
                     }
                 }
-                .disabled(transcriptionService.modelState == .loading || transcriptionService.isTranscribing || capture.recorder.isRecording || capture.captureStartPending || capture.isProcessing)
+                .disabled(isModelBusy)
             }
         }
         .navigationTitle("On-device models")
         .navigationBarTitleDisplayMode(.inline)
         .murmurTabBarClearance()
+        .task { await transcriptionService.refreshStorage() }
+        .alert(
+            "Delete \(modelToDelete?.selection.label ?? "model")?",
+            isPresented: Binding(get: { modelToDelete != nil }, set: { if !$0 { modelToDelete = nil } }),
+            presenting: modelToDelete
+        ) { model in
+            Button("Delete", role: .destructive) {
+                Task {
+                    do { try await transcriptionService.deleteDownloadedModel(model.selection) }
+                    catch { deletionError = error.localizedDescription }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { model in
+            Text("This frees \(ByteCountFormatter.string(fromByteCount: model.bytes, countStyle: .file)) on this iPhone. You can download \(model.selection.label) again by selecting it.")
+        }
+        .background {
+            Color.clear.alert(
+                "Couldn’t delete model",
+                isPresented: Binding(get: { deletionError != nil }, set: { if !$0 { deletionError = nil } }),
+                presenting: deletionError
+            ) { _ in
+                Button("OK", role: .cancel) {}
+            } message: { message in
+                Text(message)
+            }
+        }
     }
 }
 
 private struct CloudSettingsView: View {
     @Environment(\.openURL) private var openURL
-    @AppStorage("cloudDictationEnabled") private var cloudDictationEnabled = false
-    @AppStorage("cloudProvider") private var cloudProviderRaw: String = CloudProvider.groq.rawValue
+    @AppStorage(CloudSettings.enabledKey) private var cloudDictationEnabled = false
+    @AppStorage(CloudSettings.providerKey) private var cloudProviderRaw: String = CloudProvider.groq.rawValue
     // Cloud dictation UI state
     @State private var apiKeyInput: String = ""
     @State private var cloudStatus: CloudConnectionStatus = .notConfigured
     @State private var showPrivacyDisclosure = false
-    @State private var pendingCloudEnable = false
-    @State private var pendingProviderChange: CloudProvider?
+    @State private var pendingProvider: CloudProvider?
     @State private var testTask: Task<Void, Never>?
-    @State private var availableModels: [CloudModel] = []
-    @State private var selectedCloudModelID: String = ""
+    @State private var selectedCloudModelID: String = CloudProvider.groq.defaultModelID
+    @State private var selectedCloudRegionID: String?
+    @State private var loadedProvider: CloudProvider?
+
+    private var settings: CloudSettings { CloudTranscriptionService.settings }
 
     private var selectedProvider: CloudProvider {
         CloudProvider(rawValue: cloudProviderRaw) ?? .groq
+    }
+
+    private var hasAPIKey: Bool {
+        !apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
@@ -1024,209 +1075,229 @@ private struct CloudSettingsView: View {
                 Toggle("Use Cloud Dictation", isOn: Binding(
                     get: { cloudDictationEnabled },
                     set: { newValue in
-                        if newValue {
-                            // Check if disclosure has been accepted for current provider
-                            if CloudTranscriptionService.isDisclosureAccepted(for: selectedProvider) {
-                                cloudDictationEnabled = true
-                            } else {
-                                pendingCloudEnable = true
-                                pendingProviderChange = nil
-                                showPrivacyDisclosure = true
-                            }
-                        } else {
+                        if !newValue {
                             cloudDictationEnabled = false
+                        } else if !settings.enableIfDisclosureAccepted() {
+                            showPrivacyDisclosure = true
                         }
                     }
                 ))
-
-                if cloudDictationEnabled {
-                    Picker("Provider", selection: Binding(
-                        get: { selectedProvider },
-                        set: { newProvider in
-                            if CloudTranscriptionService.isDisclosureAccepted(for: newProvider) {
-                                cloudProviderRaw = newProvider.rawValue
-                                loadStateForCurrentProvider()
-                                refreshStatus()
-                            } else {
-                                pendingProviderChange = newProvider
-                                pendingCloudEnable = false
-                                showPrivacyDisclosure = true
-                            }
-                        }
-                    )) {
-                        ForEach(CloudProvider.allCases) { provider in
-                            HStack(spacing: 6) {
-                                Text(provider.displayName)
-                                if provider.isRecommended {
-                                    Text("Recommended")
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(.white)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(murmurAccent, in: Capsule())
-                                }
-                            }
-                            .tag(provider)
-                        }
-                    }
-
-                    // API key helper link
-                    Button {
-                        openURL(selectedProvider.apiKeyURL)
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "key.fill")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(selectedProvider.isRecommended ? murmurAccent : .secondary)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(selectedProvider.apiKeyCTA)
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(murmurAccent)
-                                Text(selectedProvider.apiKeyHelperText)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            Spacer(minLength: 4)
-                            Image(systemName: "arrow.up.right")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .buttonStyle(.plain)
-
-                    SecureField("API Key", text: $apiKeyInput)
-                        .textContentType(.password)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                        .onChange(of: apiKeyInput) {
-                            CloudTranscriptionService.setAPIKey(apiKeyInput, for: selectedProvider)
-                            refreshStatus()
-                        }
-
-                    if !availableModels.isEmpty {
-                        Picker("Model", selection: $selectedCloudModelID) {
-                            ForEach(availableModels) { model in
-                                Text(model.displayName).tag(model.id)
-                            }
-                        }
-                        .onChange(of: selectedCloudModelID) {
-                            CloudTranscriptionService.setSelectedModel(selectedCloudModelID, for: selectedProvider)
-                        }
-                    }
-
-                    HStack {
-                        Button {
-                            testConnection()
-                        } label: {
-                            HStack(spacing: 6) {
-                                if cloudStatus == .testing {
-                                    ProgressView()
-                                        .controlSize(.small)
-                                } else {
-                                    Image(systemName: "arrow.triangle.2.circlepath")
-                                }
-                                Text("Test Connection")
-                            }
-                        }
-                        .disabled(apiKeyInput.isEmpty || cloudStatus == .testing)
-
-                        Spacer()
-
-                        HStack(spacing: 4) {
-                            Image(systemName: cloudStatus.symbolName)
-                                .foregroundStyle(colorForStatus(cloudStatus))
-                            Text(cloudStatus.displayText)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
             } footer: {
-                if cloudDictationEnabled {
-                    Text("Audio is sent to \(selectedProvider.displayName) for transcription. Falls back to on-device if cloud fails.")
-                } else {
-                    Text("Send audio to a cloud provider for faster, more accurate transcription. Your API key is stored securely on-device.")
-                }
+                Text("Cloud dictation is generally faster and often more accurate than on-device models. Your audio leaves this iPhone, so it is less private than local models.")
+            }
+
+            if cloudDictationEnabled {
+                providerSection
+                apiKeySection
             }
         }
         .navigationTitle("Cloud dictation")
         .navigationBarTitleDisplayMode(.inline)
         .murmurTabBarClearance()
         .onAppear {
-            loadStateForCurrentProvider()
-            refreshStatus()
+            if loadedProvider != selectedProvider { loadState(for: selectedProvider) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .murmurPreferencesRestored)) { notification in
+            if SyncedPreferences.restoredCloudSettings(notification) { loadState(for: settings.provider) }
         }
         .onDisappear {
-            testTask?.cancel()
+            if cloudStatus == .testing {
+                testTask?.cancel()
+                cloudStatus = .notConfigured
+            }
         }
-        .sheet(isPresented: $showPrivacyDisclosure) {
-            // On dismiss without accepting, revert
-            if pendingCloudEnable {
-                pendingCloudEnable = false
-            }
-            if pendingProviderChange != nil {
-                pendingProviderChange = nil
-            }
-        } content: {
+        .sheet(isPresented: $showPrivacyDisclosure, onDismiss: { pendingProvider = nil }) {
             CloudPrivacyDisclosureSheet(
-                provider: pendingProviderChange ?? selectedProvider,
                 onAccept: {
-                    let targetProvider = pendingProviderChange ?? selectedProvider
-                    CloudTranscriptionService.acceptDisclosure(for: targetProvider)
-                    if pendingCloudEnable {
-                        cloudDictationEnabled = true
-                        pendingCloudEnable = false
+                    if let pendingProvider {
+                        settings.provider = pendingProvider
+                        loadState(for: pendingProvider)
                     }
-                    if let newProvider = pendingProviderChange {
-                        cloudProviderRaw = newProvider.rawValue
-                        loadStateForCurrentProvider()
-                        refreshStatus()
-                        pendingProviderChange = nil
-                    }
+                    settings.acceptDisclosureAndEnable()
                     showPrivacyDisclosure = false
                 },
                 onCancel: {
-                    pendingCloudEnable = false
-                    pendingProviderChange = nil
                     showPrivacyDisclosure = false
                 }
             )
         }
     }
 
+    private var providerSection: some View {
+        Section {
+            NavigationLink {
+                CloudProviderPicker(selection: Binding(
+                    get: { selectedProvider },
+                    set: { newProvider in
+                        guard newProvider != selectedProvider else { return }
+                        guard settings.hasConsent(for: newProvider) else {
+                            pendingProvider = newProvider
+                            showPrivacyDisclosure = true
+                            return
+                        }
+                        settings.provider = newProvider
+                        loadState(for: newProvider)
+                    }
+                ))
+            } label: {
+                LabeledContent("Provider", value: selectedProvider.pickerLabel)
+            }
+
+            if selectedProvider.models.count > 1 {
+                Picker("Model", selection: Binding(
+                    get: { selectedProvider.supportedModelID(selectedCloudModelID) },
+                    set: { modelID in
+                        selectedCloudModelID = modelID
+                        settings.setModel(modelID, for: selectedProvider)
+                    }
+                )) {
+                    ForEach(selectedProvider.models) { model in
+                        Text(model.displayName).tag(model.id)
+                    }
+                }
+            }
+
+            pricingRow(title: "Free allowance", value: selectedProvider.freeAllowance,
+                       icon: selectedProvider.hasFreeOffering ? "gift.fill" : "gift",
+                       color: selectedProvider.hasFreeOffering ? .green : .secondary)
+            pricingRow(title: selectedProvider.hasFreeOffering ? "Cost after free allowance" : "Cost",
+                       value: selectedProvider.usageCost(for: selectedCloudModelID),
+                       icon: "dollarsign.circle.fill", color: .secondary)
+
+            if let note = selectedProvider.privacyNote {
+                pricingRow(title: "Data use", value: note, icon: "exclamationmark.shield.fill", color: .orange)
+            }
+
+            Button {
+                openURL(selectedProvider.apiKeyURL)
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "key.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(murmurAccent)
+                        .frame(width: 20)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(selectedProvider.apiKeyCTA)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(murmurAccent)
+                        Text(selectedProvider.apiKeyURL.host() ?? "")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: "arrow.up.right")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        } header: {
+            Text("Cloud provider")
+        } footer: {
+            Text("Pricing as published by each provider on \(CloudProvider.pricingCheckedDate).")
+        }
+    }
+
+    private var apiKeySection: some View {
+        Section {
+            if let region = selectedProvider.supportedRegionID(selectedCloudRegionID) {
+                Picker("Account region", selection: Binding(
+                    get: { region },
+                    set: { regionID in
+                        selectedCloudRegionID = regionID
+                        settings.setRegion(regionID, for: selectedProvider)
+                        testTask?.cancel()
+                        cloudStatus = .notConfigured
+                    }
+                )) {
+                    ForEach(selectedProvider.regions) { option in
+                        Text(option.displayName).tag(option.id)
+                    }
+                }
+            }
+
+            SecureField("API Key", text: Binding(
+                get: { apiKeyInput },
+                set: { newValue in
+                    apiKeyInput = newValue
+                    settings.setAPIKey(newValue, for: selectedProvider)
+                    testTask?.cancel()
+                    cloudStatus = .notConfigured
+                }
+            ))
+            .textContentType(.password)
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
+
+            HStack {
+                Button {
+                    testConnection()
+                } label: {
+                    HStack(spacing: 6) {
+                        if cloudStatus == .testing {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                        }
+                        Text("Test Connection")
+                    }
+                }
+                .disabled(!hasAPIKey || cloudStatus == .testing)
+
+                Spacer()
+
+                HStack(spacing: 4) {
+                    Image(systemName: cloudStatus.symbolName)
+                        .foregroundStyle(colorForStatus(cloudStatus))
+                    Text(cloudStatus.displayText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        } header: {
+            Text("\(selectedProvider.displayName) API key")
+        } footer: {
+            VStack(alignment: .leading, spacing: 4) {
+                if !selectedProvider.regions.isEmpty {
+                    Text("Choose the region you picked when signing up for \(selectedProvider.displayName).")
+                }
+                if hasAPIKey {
+                    Text("Audio is sent to \(selectedProvider.displayName) for transcription. Falls back to on-device if cloud fails. Your key stays in Keychain and can sync through iCloud Keychain if you turn on Include cloud API keys.")
+                } else {
+                    Text("No \(selectedProvider.displayName) API key yet. Dictation uses your on-device model until you add one.")
+                }
+            }
+        }
+    }
+
+    private func pricingRow(title: String, value: String, icon: String, color: Color) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: icon)
+                .foregroundStyle(color)
+                .frame(width: 20)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Text(value)
+                    .font(.subheadline)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
     // MARK: - Cloud Dictation Helpers
 
-    private func loadStateForCurrentProvider() {
-        apiKeyInput = CloudTranscriptionService.apiKey(for: selectedProvider) ?? ""
-        selectedCloudModelID = CloudTranscriptionService.selectedModel(for: selectedProvider)
-        loadCachedModels()
-    }
-
-    private func loadCachedModels() {
-        if let cached = CloudTranscriptionService.cachedModels(for: selectedProvider) {
-            availableModels = cached
-            // Ensure selectedCloudModelID is still valid
-            if !cached.contains(where: { $0.id == selectedCloudModelID }) {
-                selectedCloudModelID = cached.first?.id ?? selectedProvider.defaultModelID
-                CloudTranscriptionService.setSelectedModel(selectedCloudModelID, for: selectedProvider)
-            }
-        } else {
-            availableModels = []
-        }
-    }
-
-    private func refreshStatus() {
-        if apiKeyInput.isEmpty {
-            cloudStatus = .notConfigured
-            availableModels = []
-        } else {
-            // Don't reset to notConfigured if we already have a known status
-            // — let the user tap Test Connection to re-verify.
-            if cloudStatus == .notConfigured {
-                cloudStatus = .notConfigured
-            }
-        }
+    private func loadState(for provider: CloudProvider) {
+        testTask?.cancel()
+        loadedProvider = provider
+        apiKeyInput = settings.apiKey(for: provider) ?? ""
+        selectedCloudModelID = settings.model(for: provider)
+        selectedCloudRegionID = settings.region(for: provider)
+        cloudStatus = .notConfigured
     }
 
     private func testConnection() {
@@ -1234,18 +1305,9 @@ private struct CloudSettingsView: View {
         cloudStatus = .testing
         let provider = selectedProvider
         testTask = Task {
-            let (status, models) = await CloudTranscriptionService.testConnection(for: provider)
+            let status = await CloudTranscriptionService.testConnection(for: provider)
             guard !Task.isCancelled else { return }
             cloudStatus = status
-
-            if let models, !models.isEmpty {
-                availableModels = models
-                // If current selection isn't in the fetched list, pick the best default
-                if !models.contains(where: { $0.id == selectedCloudModelID }) {
-                    selectedCloudModelID = models.first?.id ?? provider.defaultModelID
-                    CloudTranscriptionService.setSelectedModel(selectedCloudModelID, for: provider)
-                }
-            }
         }
     }
 
@@ -1257,6 +1319,46 @@ private struct CloudSettingsView: View {
         case .testing: return murmurAccent
         case .error: return .orange
         }
+    }
+}
+
+private struct CloudProviderPicker: View {
+    @Binding var selection: CloudProvider
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        List {
+            Section("Free offerings") {
+                ForEach(CloudProvider.pickerOrder.filter(\.hasFreeOffering), content: row)
+            }
+            Section("Paid only") {
+                ForEach(CloudProvider.pickerOrder.filter { !$0.hasFreeOffering }, content: row)
+            }
+        }
+        .navigationTitle("Provider")
+        .navigationBarTitleDisplayMode(.inline)
+        .murmurTabBarClearance()
+    }
+
+    private func row(_ provider: CloudProvider) -> some View {
+        Button {
+            selection = provider
+            dismiss()
+        } label: {
+            HStack {
+                Text(provider.pickerLabel)
+                    .foregroundStyle(.primary)
+                Spacer()
+                if provider == selection {
+                    Image(systemName: "checkmark")
+                        .fontWeight(.semibold)
+                        .foregroundStyle(murmurAccent)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(provider == selection ? .isSelected : [])
     }
 }
 
@@ -1346,6 +1448,9 @@ struct PersonalDictionaryView: View {
         .navigationTitle("Personal Dictionary")
         .navigationBarTitleDisplayMode(.inline)
         .tint(murmurAccent)
+        .onReceive(NotificationCenter.default.publisher(for: .murmurPreferencesRestored)) { _ in
+            entries = PersonalDictionary.entries
+        }
         .sheet(item: $editingEntry) { entry in
             NavigationStack {
                 PersonalDictionaryEntryEditor(entry: entry) { updatedEntry in
@@ -1452,7 +1557,6 @@ struct PersonalDictionaryEntryEditor: View {
 // MARK: - Privacy Disclosure Sheet
 
 struct CloudPrivacyDisclosureSheet: View {
-    let provider: CloudProvider
     let onAccept: () -> Void
     let onCancel: () -> Void
 
@@ -1482,12 +1586,12 @@ struct CloudPrivacyDisclosureSheet: View {
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity)
 
-                    Text("When you enable Cloud Dictation, your voice recordings will be sent to \(provider.displayName) for transcription. This means your audio data will leave your device and be processed on external servers.")
+                    Text("Cloud Dictation sends each recording to your selected provider for transcription. Murmur may also send enabled spellings from your personal dictionary to improve recognition.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineSpacing(4)
 
-                    Text("Murmur does not store or have access to your API key or audio data on our servers. Your API key is stored only on your device.")
+                    Text("Murmur stores API keys in Keychain on this iPhone. If you turn on Include cloud API keys, iCloud Keychain also shares them across your devices. Murmur does not receive your audio or keys on its own servers.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineSpacing(4)
@@ -1497,7 +1601,7 @@ struct CloudPrivacyDisclosureSheet: View {
                             .font(.subheadline.weight(.semibold))
 
                         BulletPoint("Your voice recordings will be transmitted over the internet")
-                        BulletPoint("\(provider.displayName)'s privacy policy applies to your data")
+                        BulletPoint("This choice covers any provider you select, including one restored through iCloud. That provider’s privacy policy applies.")
                         BulletPoint("You are responsible for your own API key and usage")
                     }
 
@@ -1757,6 +1861,9 @@ private struct LanguageView: View {
             selected = MurmurPreferences.selectedLanguageCodes
         }
         .onChange(of: transcription.selectedEngine) { selected = MurmurPreferences.selectedLanguageCodes }
+        .onReceive(NotificationCenter.default.publisher(for: .murmurPreferencesRestored)) { _ in
+            selected = MurmurPreferences.selectedLanguageCodes
+        }
     }
 
     private func toggle(_ language: DictationLanguage) {
@@ -1774,6 +1881,7 @@ private struct LanguageView: View {
 // MARK: - Session Duration
 
 private struct SessionDurationView: View {
+    @EnvironmentObject private var capture: CaptureCoordinator
     @AppStorage("dictationSessionDuration") private var durationRaw = DictationSessionDuration.fiveMinutes.rawValue
 
     private var selected: DictationSessionDuration {
@@ -1815,7 +1923,7 @@ private struct SessionDurationView: View {
                     .buttonStyle(.plain)
                 }
             } footer: {
-                Text("How long dictation stays ready to resume after you finish speaking. A longer duration resumes instantly; a shorter one releases the microphone sooner.")
+                Text("How long Murmur keeps the microphone ready after a keyboard dictation. During that time, Dictate works without opening Murmur. Audio is saved only while you dictate. Low Power Mode or a warm iPhone limits this to 5 minutes. After 20 idle minutes, Murmur frees the speech model’s memory and reloads it on your next dictation. A call or low memory can end a session early.")
             }
         }
         .navigationTitle("Session duration")
@@ -1823,6 +1931,7 @@ private struct SessionDurationView: View {
         .tint(murmurAccent)
         .onChange(of: durationRaw) {
             SharedDefaults.setDictationSessionDurationMinutes(max(1, selected.minutes))
+            capture.standbyDurationChanged()
         }
         .onAppear {
             SharedDefaults.setDictationSessionDurationMinutes(max(1, selected.minutes))

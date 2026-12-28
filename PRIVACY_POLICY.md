@@ -1,6 +1,6 @@
 # Murmur - Privacy Policy
 
-**Last updated:** December 27, 2026
+**Last updated:** December 28, 2026
 
 ## Overview
 
@@ -36,18 +36,48 @@ and failed recordings remain in the app's Saved recordings section for retry or
 discard. Recovery audio is excluded from device backups. It remains on-device
 unless you enable cloud dictation or explicitly export a recording.
 
+After a keyboard dictation, Murmur can keep the microphone on for a limited
+session so the next dictation starts without opening the app. During that
+session, audio between dictations is discarded immediately and is not saved,
+transcribed, or sent anywhere. The session ends after the idle time chosen in
+**Settings → Session duration** (5 minutes by default), and you can end it at
+any time or turn it off by choosing **Immediate**. While you dictate, Murmur
+shares a microphone loudness value with its keyboard to animate the waveform.
+
 ## Optional Cloud Dictation
 
-Cloud dictation is off by default and requires an API key plus acceptance of an
-in-app disclosure for the selected provider. When enabled:
+Cloud dictation is off by default. Turning it on for the first time requires
+acceptance of an in-app disclosure that covers whichever provider you select,
+including a provider restored through iCloud. If you previously agreed to
+a notice naming one provider, that agreement covers only that provider.
+Switching to another provider requires its own existing consent or acceptance
+of the new notice.
+
+When enabled and an API key is configured for the selected provider:
 
 - The recorded audio is transmitted over HTTPS to the selected provider.
 - Enabled personal-dictionary spellings may be included as recognition hints.
 - Murmur stores the API key in the iOS Keychain.
-- If the provider is unavailable, Murmur may fall back to on-device
+- If the provider is unavailable, Murmur falls back to on-device
   transcription.
 
+If cloud dictation is on and the selected provider has no API key, Murmur
+uses on-device transcription and sends no audio.
+
 You can disable cloud dictation at any time in Settings.
+
+## Optional iCloud Sync
+
+iCloud sync is off by default. When you turn it on, Murmur saves your settings,
+vocabulary and snippets in your own private iCloud storage so they can be
+restored on your other devices. This uses the iCloud account already signed in
+on your device. Transcription history, recordings and on-device models are not
+synced. If you separately choose to include cloud transcription API keys, those
+keys are shared only through iCloud Keychain. Turning sync off stops syncing and
+keeps your current settings on your device. If the iCloud account changes,
+sync pauses until you confirm sharing your local settings, vocabulary and
+snippets with the current account. API key sharing stays off until you turn
+it on again.
 
 ## Keyboard Extension and Full Access
 
@@ -79,7 +109,7 @@ session-scoped provisional text with the keyboard. Keyboard style and language
 preferences are shared locally through the App Group. Dictate to Clipboard
 copies your finished text to the system clipboard when Murmur is active. This
 data stays on your device unless you copy or share text yourself, or enable
-cloud dictation as described above. Murmur does not maintain a remote database
+cloud dictation or iCloud sync as described above. Murmur does not maintain a remote database
 of your content.
 
 ## Children's Privacy

@@ -3,7 +3,7 @@ import SwiftUI
 @main
 struct MurmurApp: App {
     @StateObject private var appState = AppState.shared
-    @StateObject private var capture = CaptureCoordinator()
+    @StateObject private var capture = CaptureCoordinator.shared
     @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
     @AppStorage("appearanceMode") private var appearanceMode: String = AppearanceMode.auto.rawValue
     @Environment(\.scenePhase) private var scenePhase
@@ -15,6 +15,9 @@ struct MurmurApp: App {
             SharedDefaults.abandonDictationSession(reason: "The previous recording was interrupted. Open Murmur to recover it.")
         }
         SharedDefaults.setModelReady(false, progressText: nil)
+        SharedDefaults.clearStandbyLease()
+        SharedDefaults.clearKeyboardClaim()
+        _ = SharedDefaults.consumeEndStandbyRequest()
     }
     var body: some Scene {
         WindowGroup {
@@ -88,7 +91,6 @@ final class AppState: ObservableObject {
     @Published var editEntryID: UUID?
     @Published var pauseRequest: Bool?
     @Published var pauseRequestSequence: UInt = 0
-    var isCapturing = false
 
     func finishCapture() {
         if let sessionID = SharedDefaults.currentDictationSessionID() {
@@ -107,14 +109,6 @@ final class AppState: ObservableObject {
         DarwinNotificationCenter.observe(.dictationStopRequested) { [weak self] in
             Task { @MainActor in
                 self?.shouldStopDictation = true
-            }
-        }
-        // Warm dictation: the keyboard can ask for a recording without opening
-        // the app, as long as this process is alive.
-        DarwinNotificationCenter.observe(.dictationRequested) { [weak self] in
-            Task { @MainActor in
-                SharedDefaults.markAppAlive()
-                self?.shouldStartDictation = true
             }
         }
     }
