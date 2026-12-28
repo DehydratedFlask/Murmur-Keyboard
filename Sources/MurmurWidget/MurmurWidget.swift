@@ -8,6 +8,7 @@ struct MurmurDictationAttributes: ActivityAttributes, Sendable {
     struct ContentState: Codable, Hashable, Sendable {
         var startedAt: Date
         var isPaused: Bool = false
+        var standbyUntil: Date? = nil
     }
 
     var title: String
@@ -25,24 +26,26 @@ struct MurmurDictationLiveActivity: Widget {
         ActivityConfiguration(for: MurmurDictationAttributes.self) { context in
             // Lock Screen / banner presentation.
             HStack(spacing: 12) {
-                Image(systemName: "waveform")
+                Image(systemName: context.state.standbyUntil == nil ? "waveform" : "mic")
                     .font(.system(size: 22, weight: .semibold))
                     .foregroundStyle(.purple)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(context.state.isPaused ? "Murmur is paused" : context.attributes.title)
+                    Text(title(for: context))
                         .font(.subheadline.weight(.semibold))
-                    Text("Open Murmur to finish or pause")
+                    Text(context.state.standbyUntil == nil ? "Open Murmur to finish or pause" : "Tap Dictate on the keyboard. Open Murmur to end.")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
 
                 Spacer(minLength: 8)
 
-                Text(context.state.startedAt, style: .timer)
+                timer(for: context.state)
                     .font(.system(size: 22, weight: .semibold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(.purple)
+                    .multilineTextAlignment(.trailing)
+                    .frame(maxWidth: 90, alignment: .trailing)
             }
             .padding(14)
             .activityBackgroundTint(Color.black.opacity(0.6))
@@ -52,35 +55,56 @@ struct MurmurDictationLiveActivity: Widget {
                 DynamicIslandExpandedRegion(.center) {
                     VStack(spacing: 6) {
                         HStack(spacing: 8) {
-                            Image(systemName: "waveform")
+                            Image(systemName: context.state.standbyUntil == nil ? "waveform" : "mic")
                                 .font(.system(size: 18, weight: .semibold))
                                 .foregroundStyle(.purple)
-                            Text(context.state.isPaused ? "Murmur is paused" : context.attributes.title)
+                            Text(title(for: context))
                                 .font(.subheadline.weight(.semibold))
                         }
-                        Text(context.state.startedAt, style: .timer)
+                        timer(for: context.state)
                             .font(.system(size: 30, weight: .bold, design: .rounded))
                             .monospacedDigit()
                             .foregroundStyle(.purple)
+                            .multilineTextAlignment(.center)
                     }
                     .padding(.vertical, 4)
                 }
             } compactLeading: {
-                Image(systemName: "waveform")
+                Image(systemName: context.state.standbyUntil == nil ? "waveform" : "mic")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.purple)
             } compactTrailing: {
-                Text(context.state.startedAt, style: .timer)
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(.purple)
-                    .frame(maxWidth: 52)
+                Group {
+                    if context.state.standbyUntil != nil {
+                        Text("Ready")
+                    } else {
+                        timer(for: context.state)
+                    }
+                }
+                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(.purple)
+                .frame(maxWidth: 52)
             } minimal: {
-                Image(systemName: "waveform")
+                Image(systemName: context.state.standbyUntil == nil ? "waveform" : "mic")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.purple)
             }
             .keylineTint(.purple)
+        }
+    }
+
+    private func title(for context: ActivityViewContext<MurmurDictationAttributes>) -> String {
+        if context.state.standbyUntil != nil { return "Murmur is ready" }
+        return context.state.isPaused ? "Murmur is paused" : context.attributes.title
+    }
+
+    @ViewBuilder
+    private func timer(for state: MurmurDictationAttributes.ContentState) -> some View {
+        if let expiry = state.standbyUntil {
+            Text(timerInterval: min(state.startedAt, expiry)...expiry, countsDown: true)
+        } else {
+            Text(state.startedAt, style: .timer)
         }
     }
 }

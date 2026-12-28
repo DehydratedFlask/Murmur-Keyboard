@@ -226,6 +226,10 @@ struct KeyboardView: View {
                 }
                 .accessibilityHint("Keeps the message in History and restores Start.")
             }
+            if viewModel.standbyAvailability.canStartInPlace {
+                Button("End dictation session", systemImage: "mic.slash") { viewModel.endStandbySession() }
+                    .accessibilityHint("Releases the microphone until you start dictation again.")
+            }
             Button("Open Murmur", systemImage: "arrow.up.forward.app") { viewModel.openMurmurApp() }
             Menu("Formatting style") {
                 ForEach(SharedDefaults.formattingStyleChoices, id: \.rawValue) { style in
@@ -312,7 +316,7 @@ struct KeyboardView: View {
                 Text(dictationPillTitle)
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(dictationButtonGlyph)
-                Image(systemName: viewModel.hasPendingDictation ? "checkmark" : "waveform")
+                Image(systemName: viewModel.hasPendingDictation ? "checkmark" : (canDictateInPlace ? "mic.fill" : "waveform"))
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(viewModel.hasPendingDictation ? Color.white : waveformColor)
             }
@@ -328,7 +332,11 @@ struct KeyboardView: View {
 
     private var dictationPillTitle: String {
         if viewModel.hasPendingDictation { return "Insert" }
-        return "Start"
+        return canDictateInPlace ? "Dictate" : "Start"
+    }
+
+    private var canDictateInPlace: Bool {
+        viewModel.hasFullAccess && viewModel.standbyAvailability.canStartInPlace
     }
 
     private var dictationPillHeight: CGFloat {
@@ -377,7 +385,7 @@ struct KeyboardView: View {
 
     private var dictationButtonAccessibilityLabel: String {
         if viewModel.hasPendingDictation { return "Insert completed dictation" }
-        return viewModel.isModelWarm ? "Start Murmur dictation" : "Murmur is warming up"
+        return canDictateInPlace ? "Dictate with Murmur" : "Start Murmur dictation"
     }
 
     private var dictationButtonAccessibilityHint: String {
@@ -386,6 +394,9 @@ struct KeyboardView: View {
         }
         if viewModel.hasPendingDictation {
             return "Puts the finished text into this field."
+        }
+        if canDictateInPlace {
+            return "Starts dictation here. Tap the checkmark to finish."
         }
         return "Opens Murmur to start the microphone. Swipe back to this app and finish from the keyboard."
     }
@@ -515,11 +526,13 @@ struct KeyboardView: View {
         case .paused:
             return "Tap play to continue this recording."
         case .recording:
+            if !viewModel.isModelWarm, let progress = viewModel.modelProgress { return progress }
             return NSLocalizedString(
                 "On-device microphone",
                 comment: "Keyboard dictation panel detail while listening"
             )
         case .processing:
+            if !viewModel.isModelWarm, let progress = viewModel.modelProgress { return progress }
             return NSLocalizedString(
                 "Turning speech into text",
                 comment: "Keyboard dictation panel detail while transcribing"

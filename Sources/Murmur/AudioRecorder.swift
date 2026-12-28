@@ -36,6 +36,56 @@ private final class PreviewAudioBuffer: @unchecked Sendable {
     }
 }
 
+/// Routes microphone buffers to the current recording. With no recording
+/// attached, buffers are dropped without being converted or retained.
+final class CaptureSink: @unchecked Sendable {
+    private let lock = NSLock()
+    private var handler: ((AVAudioPCMBuffer) -> Void)?
+    private var paused = false
+    private var lastBuffer = ProcessInfo.processInfo.systemUptime
+
+    func attach(_ handler: @escaping (AVAudioPCMBuffer) -> Void) {
+        lock.lock()
+        self.handler = handler
+        paused = false
+        lock.unlock()
+    }
+
+    /// Returns only after any in-flight write, so the file is closed afterwards.
+    func detach() {
+        lock.lock()
+        handler = nil
+        paused = false
+        lock.unlock()
+    }
+
+    func setPaused(_ paused: Bool) {
+        lock.lock()
+        self.paused = paused
+        lock.unlock()
+    }
+
+    func receive(_ buffer: AVAudioPCMBuffer) {
+        lock.lock()
+        defer { lock.unlock() }
+        lastBuffer = ProcessInfo.processInfo.systemUptime
+        guard !paused, let handler else { return }
+        handler(buffer)
+    }
+
+    func markStarted() {
+        lock.lock()
+        lastBuffer = ProcessInfo.processInfo.systemUptime
+        lock.unlock()
+    }
+
+    var secondsSinceLastBuffer: TimeInterval {
+        lock.lock()
+        defer { lock.unlock() }
+        return ProcessInfo.processInfo.systemUptime - lastBuffer
+    }
+}
+
 private actor AudioSessionCoordinator {
     static let shared = AudioSessionCoordinator()
 
@@ -86,6 +136,12 @@ final class AudioRecorder: ObservableObject {
     // MARK: - Private Properties
 
     private var audioEngine: AVAudioEngine?
+    private var inputFormat: AVAudioFormat?
+    private let sink = CaptureSink()
+    /// Keeps the engine running between dictations for a background session.
+    private(set) var keepsEngineWarm = false
+    var onWarmEngineLost: ((StandbyEndReason) -> Void)?
+    private nonisolated(unsafe) var engineObservers: [any NSObjectProtocol] = []
     private var recordingURL: URL?
     private var audioSessionGeneration: Int?
     private let previewAudio = PreviewAudioBuffer()
@@ -116,9 +172,6 @@ final class AudioRecorder: ObservableObject {
     private nonisolated(unsafe) var vadSilenceStart: Date?
     private nonisolated(unsafe) var vadRecordingStart: Date?
 
-    /// Releases the warm audio session once the Session-duration window ends.
-    private var warmSessionReleaseTask: Task<Void, Never>?
-
     // MARK: - Initialization
 
     init() {
@@ -133,6 +186,7 @@ final class AudioRecorder: ObservableObject {
         if let token = routeChangeObserver {
             NotificationCenter.default.removeObserver(token)
         }
+        engineObservers.forEach(NotificationCenter.default.removeObserver)
     }
 
     // MARK: - Audio Session Observers
@@ -162,6 +216,25 @@ final class AudioRecorder: ObservableObject {
         }
         self.interruptionObserver = interruptionToken
         self.routeChangeObserver = routeChangeToken
+        let configurationToken = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main
+        ) { [weak self] notification in
+            let engineID = (notification.object as AnyObject?).map(ObjectIdentifier.init)
+            Task { @MainActor in
+                guard let self, let engine = self.audioEngine, ObjectIdentifier(engine) == engineID,
+                      !engine.isRunning, !(self.isPaused && !self.keepsEngineWarm) else { return }
+                self.handleEngineLoss(.audioRouteChanged, error: .audioDeviceDisconnected)
+            }
+        }
+        let resetToken = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.mediaServicesWereResetNotification,
+            object: AVAudioSession.sharedInstance(), queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.handleEngineLoss(.audioUnavailable, error: .sessionInterrupted)
+            }
+        }
+        engineObservers = [configurationToken, resetToken]
     }
 
     private func handleInterruption(typeValue: UInt?, optionsValue: UInt?) {
@@ -169,8 +242,7 @@ final class AudioRecorder: ObservableObject {
 
         switch type {
         case .began:
-            guard isRecording else { return }
-            finishInterruptedRecording(with: .sessionInterrupted)
+            handleEngineLoss(.audioInterrupted, error: .sessionInterrupted)
         case .ended:
             // The `.began` path intentionally finishes the recording. Starting
             // a fresh audio engine requires an explicit user action; merely
@@ -183,15 +255,25 @@ final class AudioRecorder: ObservableObject {
     }
 
     private func handleRouteChange(reasonValue: UInt?) {
-        guard isRecording else { return }
         guard let reasonValue, let reason = AVAudioSession.RouteChangeReason(rawValue: reasonValue) else { return }
 
         switch reason {
         case .oldDeviceUnavailable:
-            finishInterruptedRecording(with: .audioDeviceDisconnected)
+            handleEngineLoss(.audioRouteChanged, error: .audioDeviceDisconnected)
         default:
             break
         }
+    }
+
+    private func handleEngineLoss(_ reason: StandbyEndReason, error: RecordingError) {
+        let wasWarm = keepsEngineWarm
+        keepsEngineWarm = false
+        if isRecording {
+            finishInterruptedRecording(with: error)
+        } else if wasWarm {
+            releaseEngine()
+        }
+        if wasWarm { onWarmEngineLost?(reason) }
     }
 
     private func finishInterruptedRecording(with error: RecordingError) {
@@ -285,17 +367,36 @@ final class AudioRecorder: ObservableObject {
         vadRecordingStart = Date()
         previewAudio.reset()
         cleanupRecording()
-        warmSessionReleaseTask?.cancel()
 
         guard hasPermission else {
             throw RecordingError.noPermission
+        }
+
+        if keepsEngineWarm, isEngineRunning {
+            do {
+                try attachRecording(to: destinationURL)
+                return
+            } catch {
+                try? FileManager.default.removeItem(at: destinationURL)
+                throw (error as? RecordingError) ?? RecordingError.formatError
+            }
+        }
+        if keepsEngineWarm {
+            handleEngineLoss(.audioUnavailable, error: .sessionInterrupted)
         }
 
         var lastError: Error?
         let attempts = 3
         for attempt in 0..<attempts {
             do {
-                try await startEngine(to: destinationURL)
+                try await startEngine()
+                do {
+                    try attachRecording(to: destinationURL)
+                } catch {
+                    releaseEngine()
+                    try? FileManager.default.removeItem(at: destinationURL)
+                    throw error
+                }
                 return
             } catch is CancellationError {
                 throw CancellationError()
@@ -312,14 +413,77 @@ final class AudioRecorder: ObservableObject {
         throw (lastError as? RecordingError) ?? RecordingError.engineStartFailed
     }
 
-    /// Tears the engine, tap and session down to a known-empty state before the
-    /// next attempt, so a half-configured stack cannot poison the retry.
-    func resetAudioStack() async {
+    // MARK: - Background Session
+
+    private var isEngineRunning: Bool { audioEngine?.isRunning == true }
+
+    /// Whether a held engine is still delivering audio.
+    var isWarmEngineHealthy: Bool {
+        keepsEngineWarm && isEngineRunning && sink.secondsSinceLastBuffer < 5
+    }
+
+    /// Holds the running engine after the current recording stops.
+    @discardableResult
+    func holdEngine() -> Bool {
+        guard isEngineRunning else { return false }
+        keepsEngineWarm = true
+        return true
+    }
+
+    /// Starts the engine without saving audio. Requires the foreground.
+    func startWarmEngine() async throws {
+        guard hasPermission else { throw RecordingError.noPermission }
+        guard !isStarting, !isRecording else { throw RecordingError.engineStartFailed }
+        if isWarmEngineHealthy { return }
+        isStarting = true
+        defer { isStarting = false }
+        await resetAudioStack()
+        try await startEngine()
+        keepsEngineWarm = true
+    }
+
+    /// Lets the engine go now, or when the current recording stops.
+    func releaseWarmEngine() {
+        guard keepsEngineWarm else { return }
+        keepsEngineWarm = false
+        if !isRecording {
+            releaseEngine()
+        } else if isPaused {
+            audioEngine?.pause()
+            sink.setPaused(false)
+        }
+    }
+
+    func expireUnhealthyEngine() {
+        guard keepsEngineWarm, !isWarmEngineHealthy else { return }
+        handleEngineLoss(.audioUnavailable, error: .sessionInterrupted)
+    }
+
+    private func releaseEngine() {
+        sink.detach()
         if let engine = audioEngine {
             engine.inputNode.removeTap(onBus: 0)
             engine.stop()
         }
         audioEngine = nil
+        inputFormat = nil
+        keepsEngineWarm = false
+        guard let generation = audioSessionGeneration else { return }
+        audioSessionGeneration = nil
+        Task { await Self.deactivateAudioSession(generation: generation) }
+    }
+
+    /// Tears the engine, tap and session down to a known-empty state before the
+    /// next attempt, so a half-configured stack cannot poison the retry.
+    func resetAudioStack() async {
+        sink.detach()
+        if let engine = audioEngine {
+            engine.inputNode.removeTap(onBus: 0)
+            engine.stop()
+        }
+        audioEngine = nil
+        inputFormat = nil
+        keepsEngineWarm = false
         isRecording = false
         isPaused = false
         audioSessionGeneration = nil
@@ -328,11 +492,10 @@ final class AudioRecorder: ObservableObject {
 
     /// One attempt at activating the session, wiring the input tap and starting
     /// the engine. Cleans up after itself on failure.
-    private func startEngine(to url: URL) async throws {
+    private func startEngine() async throws {
         audioSessionGeneration = try await Self.activateAudioSessionWithRetry()
 
         let engine = AVAudioEngine()
-        var temporaryURL: URL?
         var tapInstalled = false
 
         do {
@@ -354,56 +517,19 @@ final class AudioRecorder: ObservableObject {
                 throw RecordingError.formatError
             }
 
-            // Create recording file at 16kHz mono
-            let outputSettings: [String: Any] = [
-                AVFormatIDKey: Int(kAudioFormatLinearPCM),
-                AVSampleRateKey: targetSampleRate,
-                AVNumberOfChannelsKey: 1,
-                AVLinearPCMBitDepthKey: 16,
-                AVLinearPCMIsFloatKey: false,
-                AVLinearPCMIsBigEndianKey: false
-            ]
-
-            temporaryURL = url
-
-            let file = try AVAudioFile(forWriting: url, settings: outputSettings)
-
-            guard let outputFormat = AVAudioFormat(
-                commonFormat: .pcmFormatFloat32,
-                sampleRate: targetSampleRate,
-                channels: 1,
-                interleaved: false
-            ),
-            let converter = AVAudioConverter(from: inputFormat, to: outputFormat) else {
-                throw RecordingError.formatError
-            }
-
             inputNode.removeTap(onBus: 0)
-            let tapHandler = Self.makeRecordingTap(
-                recorder: self,
-                targetSampleRate: targetSampleRate,
-                inputFormat: inputFormat,
-                outputFormat: outputFormat,
-                converter: converter,
-                file: file,
-                previewAudio: previewAudio,
-                vadEnabled: vadEnabled,
-                speechThreshold: vadSpeechThreshold,
-                silenceDuration: vadSilenceDuration,
-                minRecordingDuration: vadMinRecordingDuration
-            )
             inputNode.installTap(
                 onBus: 0,
                 bufferSize: 4096,
                 format: inputFormat,
-                block: tapHandler
+                block: Self.makeInputTap(sink: sink)
             )
             tapInstalled = true
 
+            sink.markStarted()
             try engine.start()
             self.audioEngine = engine
-            self.recordingURL = url
-            self.isRecording = true
+            self.inputFormat = inputFormat
         } catch {
             if tapInstalled {
                 engine.inputNode.removeTap(onBus: 0)
@@ -412,9 +538,6 @@ final class AudioRecorder: ObservableObject {
             let generation = audioSessionGeneration
             audioSessionGeneration = nil
             await Self.deactivateAudioSession(generation: generation)
-            if let temporaryURL {
-                try? FileManager.default.removeItem(at: temporaryURL)
-            }
             if let recordingError = error as? RecordingError {
                 throw recordingError
             }
@@ -423,6 +546,47 @@ final class AudioRecorder: ObservableObject {
             }
             throw RecordingError.engineStartFailed
         }
+    }
+
+    private nonisolated static func makeInputTap(sink: CaptureSink) -> AVAudioNodeTapBlock {
+        { buffer, _ in sink.receive(buffer) }
+    }
+
+    private func attachRecording(to url: URL) throws {
+        guard let inputFormat else { throw RecordingError.engineStartFailed }
+        let outputSettings: [String: Any] = [
+            AVFormatIDKey: Int(kAudioFormatLinearPCM),
+            AVSampleRateKey: targetSampleRate,
+            AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 16,
+            AVLinearPCMIsFloatKey: false,
+            AVLinearPCMIsBigEndianKey: false
+        ]
+        let file = try AVAudioFile(forWriting: url, settings: outputSettings)
+        guard let outputFormat = AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: targetSampleRate,
+            channels: 1,
+            interleaved: false
+        ),
+        let converter = AVAudioConverter(from: inputFormat, to: outputFormat) else {
+            throw RecordingError.formatError
+        }
+        sink.attach(Self.makeRecordingTap(
+            recorder: self,
+            targetSampleRate: targetSampleRate,
+            inputFormat: inputFormat,
+            outputFormat: outputFormat,
+            converter: converter,
+            file: file,
+            previewAudio: previewAudio,
+            vadEnabled: vadEnabled,
+            speechThreshold: vadSpeechThreshold,
+            silenceDuration: vadSilenceDuration,
+            minRecordingDuration: vadMinRecordingDuration
+        ))
+        recordingURL = url
+        isRecording = true
     }
 
     /// Constructs the realtime callback outside MainActor isolation. AVAudioEngine
@@ -440,8 +604,8 @@ final class AudioRecorder: ObservableObject {
         speechThreshold: Float,
         silenceDuration: TimeInterval,
         minRecordingDuration: TimeInterval
-    ) -> AVAudioNodeTapBlock {
-        { [weak recorder] buffer, _ in
+    ) -> (AVAudioPCMBuffer) -> Void {
+        { [weak recorder] buffer in
             // Convert to 16kHz mono
             let frameCount = AVAudioFrameCount(
                 Double(buffer.frameLength) * targetSampleRate / inputFormat.sampleRate
@@ -486,18 +650,14 @@ final class AudioRecorder: ObservableObject {
     /// Stops recording and returns the URL of the recorded WAV file.
     @discardableResult
     func stopRecording() -> URL? {
-        audioEngine?.inputNode.removeTap(onBus: 0)
-        audioEngine?.stop()
-        audioEngine = nil
+        sink.detach()
         isRecording = false
         isPaused = false
-
-        // Recording has stopped. Finalization owns a bounded background task;
-        // an idle microphone session is not a keep-alive mechanism.
-        warmSessionReleaseTask?.cancel()
-        let sessionGeneration = audioSessionGeneration
-        audioSessionGeneration = nil
-        Task { await Self.deactivateAudioSession(generation: sessionGeneration) }
+        if !keepsEngineWarm || !isEngineRunning {
+            let lostWarmEngine = keepsEngineWarm
+            releaseEngine()
+            if lostWarmEngine { onWarmEngineLost?(.audioUnavailable) }
+        }
 
         let url = recordingURL
         // The draft store owns the durable audio, including after an interruption.
@@ -512,17 +672,23 @@ final class AudioRecorder: ObservableObject {
 
     func pauseRecording() {
         guard isRecording, !isPaused else { return }
-        audioEngine?.pause()
+        if keepsEngineWarm { sink.setPaused(true) } else { audioEngine?.pause() }
         isPaused = true
     }
 
     func resumeRecording() throws {
-        guard isRecording, isPaused, let engine = audioEngine else { return }
+        guard isRecording, isPaused else { return }
         vadHasDetectedSpeech = false
         vadSilenceStart = nil
         vadRecordingStart = Date()
         vadDidAutoStop = false
-        try engine.start()
+        if keepsEngineWarm {
+            sink.setPaused(false)
+        } else {
+            guard let engine = audioEngine else { return }
+            sink.markStarted()
+            try engine.start()
+        }
         isPaused = false
     }
 
@@ -577,7 +743,6 @@ final class AudioRecorder: ObservableObject {
     /// Releases and rebuilds the audio session. Backs the "Try again" action
     /// shown when the microphone couldn't be started.
     func recoverAudioSession() async {
-        warmSessionReleaseTask?.cancel()
         await resetAudioStack()
         audioSessionGeneration = try? await Self.activateAudioSessionWithRetry()
     }

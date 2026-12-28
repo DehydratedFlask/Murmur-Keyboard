@@ -188,9 +188,6 @@ struct ContentView: View {
             checkKeyboardEnabled()
             openRequestedEditor()
         }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
-            capture.handleMemoryWarning()
-        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             checkKeyboardEnabled()
         }
@@ -199,11 +196,6 @@ struct ContentView: View {
             checkKeyboardEnabled()
             capture.finishClipboardDeliveryIfPossible()
             openRequestedEditor()
-            // Freshly used app: reopen the warm window so the keyboard can ask
-            // for dictation without a redirect while this process is alive.
-            SharedDefaults.extendWarmSession(
-                minutes: MurmurPreferences.sessionDuration.minutes
-            )
             // Restore model-ready flag for the keyboard extension
             if transcriptionService.modelState == .loaded {
                 SharedDefaults.setModelReady(true, progressText: nil)
@@ -214,23 +206,7 @@ struct ContentView: View {
                 checkKeyboardEnabled()
             }
         }
-        .onChange(of: appState.shouldStartDictation) { capture.handleStartDictationRequest() }
-        .onChange(of: appState.shouldStopDictation) {
-            guard appState.shouldStopDictation else { return }
-            appState.shouldStopDictation = false
-            capture.handleKeyboardStopRequest()
-        }
-        .onChange(of: appState.captureRequest?.id) { capture.handleCaptureRequest() }
         .onChange(of: appState.editEntryID) { openRequestedEditor() }
-        .onChange(of: appState.pauseRequest) {
-            guard let paused = appState.pauseRequest else { return }
-            appState.pauseRequest = nil
-            capture.setRecordingPaused(paused)
-        }
-        .onChange(of: appState.pauseRequestSequence) {
-            guard let paused = SharedDefaults.consumePauseRequest(sessionID: capture.keyboardDictationSessionID) else { return }
-            capture.setRecordingPaused(paused)
-        }
         .onChange(of: store.entries.count) { openRequestedEditor() }
         .onReceive(store.$lastError) { error in
             if let error {
@@ -270,6 +246,11 @@ struct ContentView: View {
                                  : "Murmur keeps recording in the background. Tap the checkmark on the keyboard to finish.")
                                 .foregroundStyle(.secondary)
                                 .multilineTextAlignment(.center)
+                            if capture.standby.isActive {
+                                Text("After this, Dictate on the keyboard works without opening Murmur for \(MurmurPreferences.sessionDuration.title).")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.center)
+                            }
                             CaptureControlsView(capture: capture)
                         } else {
                             ProgressView(capture.isProcessing ? "Finishing your text…" : "Starting microphone…")
@@ -697,6 +678,7 @@ struct SettingsView: View {
     @AppStorage("recordingSilenceMode") private var silenceModeRaw = RecordingSilenceMode.thinkingTime.rawValue
     @AppStorage("livePreviewEnabled") private var livePreviewEnabled = false
     @AppStorage("reviewBeforeInsertion", store: SharedDefaults.suite) private var reviewBeforeInsertion = false
+    @AppStorage("dictationSessionDuration") private var sessionDurationRaw = DictationSessionDuration.fiveMinutes.rawValue
     @State private var keyHapticsEnabled = SharedDefaults.isKeyHapticsEnabled()
     @ObservedObject var snippetStore: SnippetStore
     let iCloudSync: ICloudSync
@@ -818,6 +800,12 @@ struct SettingsView: View {
             }
 
             Section("Keyboard") {
+                NavigationLink {
+                    SessionDurationView()
+                } label: {
+                    settingsRow(icon: "mic.circle.fill", color: .indigo, title: "Session duration",
+                                value: (DictationSessionDuration(rawValue: sessionDurationRaw) ?? .fiveMinutes).title)
+                }
                 Toggle(isOn: $keyHapticsEnabled) {
                     settingsRow(
                         icon: "hand.tap.fill",
@@ -1872,6 +1860,7 @@ private struct LanguageView: View {
 // MARK: - Session Duration
 
 private struct SessionDurationView: View {
+    @EnvironmentObject private var capture: CaptureCoordinator
     @AppStorage("dictationSessionDuration") private var durationRaw = DictationSessionDuration.fiveMinutes.rawValue
 
     private var selected: DictationSessionDuration {
@@ -1913,7 +1902,7 @@ private struct SessionDurationView: View {
                     .buttonStyle(.plain)
                 }
             } footer: {
-                Text("How long dictation stays ready to resume after you finish speaking. A longer duration resumes instantly; a shorter one releases the microphone sooner.")
+                Text("How long Murmur keeps the microphone ready after a keyboard dictation. During that time, Dictate works without opening Murmur. Audio is saved only while you dictate. Low Power Mode limits this to 5 minutes.")
             }
         }
         .navigationTitle("Session duration")
@@ -1921,6 +1910,7 @@ private struct SessionDurationView: View {
         .tint(murmurAccent)
         .onChange(of: durationRaw) {
             SharedDefaults.setDictationSessionDurationMinutes(max(1, selected.minutes))
+            capture.standbyDurationChanged()
         }
         .onAppear {
             SharedDefaults.setDictationSessionDurationMinutes(max(1, selected.minutes))

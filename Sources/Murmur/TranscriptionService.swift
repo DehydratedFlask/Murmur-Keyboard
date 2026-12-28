@@ -108,6 +108,7 @@ final class TranscriptionService: ObservableObject {
     func loadModel() async {
         wantsModelLoaded = true
         failedSelection = nil
+        if let cancelled = loadTask, cancelled.isCancelled { await cancelled.value }
         startLoadingIfNeeded()
         await loadTask?.value
     }

@@ -78,6 +78,8 @@ actor NativeModelRuntime: ModelRuntimeBackend {
                 downloadBase: root,
                 modelFolder: folder.path,
                 tokenizerFolder: tokenizerFolder,
+                // iOS refuses GPU work from a backgrounded app.
+                computeOptions: ModelComputeOptions(melCompute: .cpuOnly),
                 verbose: false,
                 logLevel: .error,
                 prewarm: true,

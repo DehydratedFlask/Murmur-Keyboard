@@ -69,6 +69,8 @@ struct DictateView: View {
                     }
                 }
 
+                StandbyCard(capture: capture)
+
                 if let latest = capture.store.entries.first {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
@@ -159,6 +161,50 @@ struct DictateView: View {
     private var languageTitle: String {
         if automaticLanguage && SharedDefaults.languageNames.count > 1 { return "Auto language" }
         return DictationLanguage.named(selectedLanguageCode)?.name ?? "English"
+    }
+}
+
+private struct StandbyCard: View {
+    @ObservedObject var capture: CaptureCoordinator
+    @AppStorage("dictationSessionDuration") private var durationRaw = DictationSessionDuration.fiveMinutes.rawValue
+
+    private var duration: DictationSessionDuration {
+        DictationSessionDuration(rawValue: durationRaw) ?? .fiveMinutes
+    }
+
+    var body: some View {
+        if duration != .immediate || capture.standby.isActive { card }
+    }
+
+    private var card: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let expiry = capture.standby.expiresAt {
+                Label("Keyboard dictation is ready", systemImage: "mic.circle.fill")
+                    .font(.headline)
+                Text("Tap Dictate on the Murmur keyboard in any app. The microphone stays on, and audio is only saved while you dictate.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                if !capture.standby.isBusy {
+                    HStack(spacing: 4) {
+                        Text("Ends in")
+                        Text(timerInterval: min(Date(), expiry)...expiry, countsDown: true).monospacedDigit()
+                    }
+                    .font(.footnote).foregroundStyle(.secondary)
+                }
+                Button("End session", systemImage: "mic.slash") { capture.endStandby(.userEnded) }
+                    .buttonStyle(.bordered)
+            } else if duration != .immediate {
+                Label("Keyboard dictation session", systemImage: "keyboard")
+                    .font(.headline)
+                Text("Keep the microphone ready for \(duration.title) so you can dictate from the keyboard without coming back here.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                Button(capture.isStartingStandby ? "Starting…" : "Start session", systemImage: "mic") { capture.startStandby() }
+                    .buttonStyle(.bordered)
+                    .disabled(capture.isStartingStandby || capture.recorder.isRecording || capture.isProcessing || capture.captureStartPending)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
     }
 }
 

@@ -267,6 +267,7 @@ class KeyboardViewController: UIInputViewController {
         }
 
         viewModel.refreshSharedState()
+        viewModel.checkDictationHealth()
         if viewModel.hasPendingDictation {
             viewModel.insertPendingDictationIfAvailable()
             return
@@ -310,6 +311,9 @@ class KeyboardViewController: UIInputViewController {
                 self?.viewModel.refreshSharedState()
             }
         }
+        DarwinNotificationCenter.observe(.standbyChanged) { [weak self] in
+            Task { @MainActor in self?.checkForPendingText() }
+        }
         DarwinNotificationCenter.observe(.dictationStateChanged) { [weak self] in
             Task { @MainActor in
                 self?.checkForPendingText()
@@ -324,6 +328,7 @@ class KeyboardViewController: UIInputViewController {
         DarwinNotificationCenter.removeObserver(.dictationAbandoned)
         DarwinNotificationCenter.removeObserver(.modelStateChanged)
         DarwinNotificationCenter.removeObserver(.dictationStateChanged)
+        DarwinNotificationCenter.removeObserver(.standbyChanged)
     }
 
     private func startPendingTextTimer() {
@@ -359,6 +364,9 @@ final class KeyboardViewModel: ObservableObject {
     @Published var showGlobeKey = true
     @Published var handoffError: String?
     @Published var isModelWarm = false
+    @Published private(set) var standbyAvailability: StandbyAvailability = .appUnavailable
+    @Published private(set) var modelProgress: String?
+    private var lastStopResend: Date?
     @Published private(set) var pendingSessionID: String?
     var hasPendingDictation: Bool { pendingSessionID != nil }
     @Published var dictationPhase: DictationPhase = .idle
@@ -450,10 +458,22 @@ final class KeyboardViewModel: ObservableObject {
         if formattingStyle != style { formattingStyle = style }
         let language = SharedDefaults.languageNames.count > 1 && SharedDefaults.autoDetectLanguage ? "auto" : (SharedDefaults.selectedLanguages.first ?? "en")
         if dictationLanguage != language { dictationLanguage = language }
-        let newModelWarm = SharedDefaults.isModelReady()
+        let lease = hasFullAccess ? SharedDefaults.standbyLease() : nil
+        let now = Date()
+        let availability = lease?.availability(at: now) ?? .appUnavailable
+        if standbyAvailability != availability {
+            if standbyAvailability.canStartInPlace, case .ended(let reason?) = availability,
+               reason != .userEnded, activeSessionID == nil {
+                presentHandoffError(reason.keyboardMessage)
+            }
+            standbyAvailability = availability
+        }
+        let newModelWarm = lease.map { $0.isAlive(at: now) && $0.model == .ready } ?? false
         if isModelWarm != newModelWarm {
             isModelWarm = newModelWarm
         }
+        let progress = newModelWarm ? nil : SharedDefaults.modelLoadingProgress()
+        if modelProgress != progress { modelProgress = progress }
 
         let payload = hasFullAccess ? SharedDefaults.peekPendingTextPayload() : nil
         let canPaste = payload != nil && payload?.sessionID == activeSessionID
@@ -1363,7 +1383,8 @@ final class KeyboardViewModel: ObservableObject {
         SharedDefaults.setDictationPhase(.processing, sessionID: activeSessionID)
         SharedDefaults.requestDictationStop(sessionID: activeSessionID)
         refreshSharedState()
-        if wasPaused, let url = URL(string: "murmur://finish") { openContainingApp(url) }
+        if wasPaused, !SharedDefaults.standbyAvailability().canStartInPlace,
+           let url = URL(string: "murmur://finish") { openContainingApp(url) }
     }
 
     /// Stops recording from the dictation panel and lets Murmur transcribe,
@@ -1497,7 +1518,7 @@ final class KeyboardViewModel: ObservableObject {
         let desiredPause = dictationPhase != .paused
         SharedDefaults.requestPause(desiredPause, sessionID: sessionID)
         pauseFallbackTask?.cancel()
-        if !desiredPause {
+        if !desiredPause, !SharedDefaults.standbyAvailability().canStartInPlace {
             // iOS can suspend the app while its engine is paused. Resume visibly if needed.
             pauseFallbackTask = Task { @MainActor in
                 try? await Task.sleep(for: .seconds(1))
@@ -1541,48 +1562,86 @@ final class KeyboardViewModel: ObservableObject {
         SharedDefaults.beginDictationSession(destination: target)
         SharedDefaults.setDictationRequested(true)
 
-        // Always bring the app forward for a dictation. Starting audio from the
-        // background raced the app's own start and left the keyboard on
-        // "Starting…" with the microphone open and nothing to stop, so the
-        // reliable path — the app records in the foreground — is the only path.
+        if SharedDefaults.standbyAvailability().canStartInPlace {
+            SharedDefaults.setInPlaceSession(sessionID)
+            DarwinNotificationCenter.post(.dictationRequested)
+            refreshSharedState()
+            scheduleWarmFallback(for: sessionID)
+            return
+        }
+        refreshSharedState()
         guard let url = URL(string: "murmur://dictate") else { return }
         openContainingApp(url)
     }
 
-    /// If the background app doesn't start recording within a couple of
-    /// seconds, fall back to opening it — the old, always-works path.
+    /// Polls faster than the one-second safety net while an in-place start is pending.
     private func scheduleWarmFallback(for sessionID: String) {
         warmFallbackTask?.cancel()
-        // While the model is loading the app legitimately takes longer to
-        // begin recording, so give it much more room before opening it.
-        let delay: Double = isModelWarm ? 2.5 : 20
-        warmFallbackTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(delay))
-            guard !Task.isCancelled else { return }
-            guard stillNeedsApp(for: sessionID) else { return }
-
-            // The app is alive but has not begun yet: nudge it once more and
-            // give it a moment. Opening it here used to race its own start and
-            // cancel it, which left nothing recording.
-            if SharedDefaults.isAppAlive() {
-                DarwinNotificationCenter.post(.dictationRequested)
-                try? await Task.sleep(for: .seconds(2.5))
-                guard !Task.isCancelled else { return }
-                guard stillNeedsApp(for: sessionID) else { return }
+        warmFallbackTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard let self, !Task.isCancelled, self.activeSessionID == sessionID,
+                      SharedDefaults.dictationState().phase == .preparing else { return }
+                self.checkDictationHealth()
             }
-
-            guard let url = URL(string: "murmur://dictate") else { return }
-            openContainingApp(url)
         }
     }
 
-    /// True only while the session exists and has not begun recording. A session
-    /// that already moved on to processing (the user stopped before this fired)
-    /// must never be reopened.
-    private func stillNeedsApp(for sessionID: String) -> Bool {
-        guard activeSessionID == sessionID else { return false }
-        let phase = SharedDefaults.dictationState().phase
-        return phase == .idle || phase == .preparing || phase == .failed
+    /// Recovers when the app that owns this dictation has gone away.
+    func checkDictationHealth() {
+        guard hasFullAccess, let sessionID = activeSessionID else { return }
+        let state = SharedDefaults.dictationState()
+        guard state.sessionID == sessionID else { return }
+        let now = Date()
+        let decision = DictationWatchdog.evaluate(
+            phase: state.phase,
+            sessionID: sessionID,
+            startedInPlace: SharedDefaults.isInPlaceSession(sessionID),
+            elapsed: SharedDefaults.dictationPhaseAge(at: now),
+            lease: SharedDefaults.standbyLease(),
+            stopPending: SharedDefaults.isStopPending(sessionID: sessionID),
+            now: now
+        )
+        switch decision {
+        case .wait:
+            break
+        case .openApp:
+            warmFallbackTask?.cancel()
+            warmFallbackTask = nil
+            SharedDefaults.setInPlaceSession(nil)
+            SharedDefaults.setDictationRequested(true)
+            if let url = URL(string: "murmur://dictate") { openContainingApp(url) }
+        case .resendStop:
+            guard lastStopResend.map({ now.timeIntervalSince($0) >= DictationWatchdog.stopLimit }) ?? true else { return }
+            lastStopResend = now
+            if SharedDefaults.dictationPhaseAge(at: now) >= DictationWatchdog.stopLimit * 4 {
+                recoverLostDictation(sessionID: sessionID, message: DictationWatchdog.lostMessage)
+            } else {
+                DarwinNotificationCenter.post(.dictationStopRequested)
+            }
+        case .recover(let message):
+            recoverLostDictation(sessionID: sessionID, message: message)
+        }
+    }
+
+    private func recoverLostDictation(sessionID: String, message: String) {
+        warmFallbackTask?.cancel()
+        warmFallbackTask = nil
+        pauseFallbackTask?.cancel()
+        suppressesAbandonmentNotice = false
+        SharedDefaults.setDictationRequested(false)
+        SharedDefaults.clearDictationContext()
+        SharedDefaults.clearDictationSession()
+        SharedDefaults.requestDictationStop(sessionID: sessionID)
+        activeSessionID = nil
+        presentHandoffError(message)
+        refreshSharedState()
+    }
+
+    func endStandbySession() {
+        guard hasFullAccess else { return }
+        SharedDefaults.requestEndStandby()
+        standbyAvailability = .ended(.userEnded)
     }
 
     private func openContainingApp(_ url: URL) {

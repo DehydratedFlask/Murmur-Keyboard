@@ -386,7 +386,7 @@ enum DictationSessionDuration: String, CaseIterable, Identifiable {
 
     var detail: String {
         switch self {
-        case .immediate: return "Ends as soon as you finish speaking"
+        case .immediate: return "Opens Murmur for every keyboard dictation"
         case .fiveMinutes: return "Stays ready for 5 minutes between dictations"
         case .fifteenMinutes: return "Stays ready for 15 minutes between dictations"
         case .oneHour: return "Stays ready for 1 hour between dictations"

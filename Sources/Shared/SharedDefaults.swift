@@ -76,45 +76,61 @@ enum SharedDefaults {
         return stored > 0 ? stored : 5
     }
 
-    // MARK: - Warm Session
+    // MARK: - Background Session
 
-    /// When the app may accept a dictation request without being brought to the
-    /// foreground: it is alive and the user's Session duration has not expired.
-    private static let warmSessionExpiryKey = "warmSessionExpiry"
-    private static let appHeartbeatKey = "appHeartbeat"
+    private static let standbyLeaseKey = "dictationStandbyLease"
+    private static let inPlaceSessionKey = "dictationInPlaceSessionID"
+    private static let phaseTimestampKey = "dictationPhaseTimestamp"
+    private static let endStandbyKey = "dictationEndStandbyRequested"
 
-    /// Called by the app roughly once a second while its process is running.
-    static func markAppAlive() {
-        suite.set(Date().timeIntervalSince1970, forKey: appHeartbeatKey)
+    static func publishStandbyLease(_ lease: StandbyLease, notify: Bool = true) {
+        suite.set(try? JSONEncoder().encode(lease), forKey: standbyLeaseKey)
+        if notify { DarwinNotificationCenter.post(.standbyChanged) }
     }
 
-    static func isAppAlive(maxAge: TimeInterval = 4) -> Bool {
-        let beat = suite.double(forKey: appHeartbeatKey)
-        guard beat > 0 else { return false }
-        return Date().timeIntervalSince1970 - beat < maxAge
+    static func standbyLease() -> StandbyLease? {
+        guard let data = suite.data(forKey: standbyLeaseKey) else { return nil }
+        return try? JSONDecoder().decode(StandbyLease.self, from: data)
     }
 
-    /// Opens a new warm window after a dictation finishes. A duration of 0
-    /// (Immediate) clears it, so the next dictation takes the app route.
-    static func extendWarmSession(minutes: Int) {
-        guard minutes > 0 else {
-            clearWarmSession()
-            return
-        }
-        suite.set(
-            Date().timeIntervalSince1970 + TimeInterval(minutes * 60),
-            forKey: warmSessionExpiryKey
-        )
+    static func clearStandbyLease() {
+        suite.removeObject(forKey: standbyLeaseKey)
+        suite.removeObject(forKey: "warmSessionExpiry")
+        suite.removeObject(forKey: "appHeartbeat")
+        DarwinNotificationCenter.post(.standbyChanged)
     }
 
-    static func clearWarmSession() {
-        suite.removeObject(forKey: warmSessionExpiryKey)
+    static func standbyAvailability(at now: Date = Date()) -> StandbyAvailability {
+        standbyLease()?.availability(at: now) ?? .appUnavailable
     }
 
-    static func isWarmSessionActive() -> Bool {
-        let expiry = suite.double(forKey: warmSessionExpiryKey)
-        guard expiry > 0 else { return false }
-        return Date().timeIntervalSince1970 < expiry
+    static func setInPlaceSession(_ sessionID: String?) {
+        if let sessionID { suite.set(sessionID, forKey: inPlaceSessionKey) }
+        else { suite.removeObject(forKey: inPlaceSessionKey) }
+    }
+
+    static func isInPlaceSession(_ sessionID: String) -> Bool {
+        suite.string(forKey: inPlaceSessionKey) == sessionID
+    }
+
+    static func requestEndStandby() {
+        suite.set(true, forKey: endStandbyKey)
+        DarwinNotificationCenter.post(.endStandbyRequested)
+    }
+
+    static func consumeEndStandbyRequest() -> Bool {
+        guard suite.bool(forKey: endStandbyKey) else { return false }
+        suite.removeObject(forKey: endStandbyKey)
+        return true
+    }
+
+    static func dictationPhaseAge(at now: Date = Date()) -> TimeInterval {
+        let timestamp = suite.double(forKey: phaseTimestampKey)
+        return timestamp > 0 ? now.timeIntervalSince1970 - timestamp : 0
+    }
+
+    static func isStopPending(sessionID: String) -> Bool {
+        suite.bool(forKey: dictationStopRequestedKey) && suite.string(forKey: dictationStopSessionIDKey) == sessionID
     }
 
     // MARK: - Key Haptics
@@ -330,6 +346,7 @@ enum SharedDefaults {
 
     static func beginDictationSession(destination: DictationDestination) {
         let sessionID = destination.sessionID
+        setInPlaceSession(nil)
         suite.set(try? JSONEncoder().encode(destination), forKey: destinationKey)
         clearLivePreview()
         suite.removeObject(forKey: "dictationPauseRequest")
@@ -376,6 +393,7 @@ enum SharedDefaults {
     }
 
     static func clearDictationSession() {
+        setInPlaceSession(nil)
         suite.removeObject(forKey: destinationKey)
         clearLivePreview()
         suite.removeObject(forKey: "dictationPauseRequest")
@@ -417,6 +435,10 @@ enum SharedDefaults {
     // MARK: - Dictation State
 
     static func setDictationPhase(_ phase: DictationPhase, sessionID: String?) {
+        let previous = dictationState()
+        if previous.phase != phase || previous.sessionID != sessionID {
+            suite.set(Date().timeIntervalSince1970, forKey: phaseTimestampKey)
+        }
         suite.set(phase.rawValue, forKey: dictationPhaseKey)
         if let sessionID, !sessionID.isEmpty {
             suite.set(sessionID, forKey: dictationPhaseSessionIDKey)
@@ -459,7 +481,7 @@ enum SharedDefaults {
         suite.set(Date().timeIntervalSince1970, forKey: modelReadyTimestampKey)
         if let progressText, !progressText.isEmpty {
             suite.set(progressText, forKey: modelLoadingProgressKey)
-        } else if ready {
+        } else {
             suite.removeObject(forKey: modelLoadingProgressKey)
         }
         // Signal the keyboard that model state changed

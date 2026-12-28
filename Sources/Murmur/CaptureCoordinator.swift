@@ -34,6 +34,13 @@ final class CaptureCoordinator: ObservableObject {
     private var cloudFallbackDismissTask: Task<Void, Never>?
     private var modelPreparationTask: Task<Void, Never>?
     private var heartbeatTask: Task<Void, Never>?
+    @Published private(set) var standby = StandbyPolicy()
+    @Published private(set) var isStartingStandby = false
+    private let processID = UUID().uuidString
+    private var fallbackSessionID: String?
+    private var inPlaceSessionID: String?
+    private var memoryPressureSource: DispatchSourceMemoryPressure?
+    private var lastMemoryWarning: Date?
     private var hasBootstrapped = false
     private var holdsCaptureLease = false
     private var lifecycle = CaptureLifecycle()
@@ -67,12 +74,15 @@ final class CaptureCoordinator: ObservableObject {
         recorder.$lastInterruptionError.compactMap { $0 }.sink { [weak self] message in
             self?.recordingInterrupted(message)
         }.store(in: &subscriptions)
+        recorder.onWarmEngineLost = { [weak self] reason in self?.endStandby(reason) }
     }
 
     func bootstrap() {
         guard !hasBootstrapped else { return }
         hasBootstrapped = true
         MurmurDictationLiveActivity.endAllImmediately()
+        observeCommands()
+        observeSystemPressure()
         startHeartbeat()
         SharedDefaults.setDictationSessionDurationMinutes(max(1, MurmurPreferences.sessionDuration.minutes))
         // Model preparation and permission are independent of handling a capture request.
@@ -111,6 +121,7 @@ final class CaptureCoordinator: ObservableObject {
         releaseCaptureLease()
         if isDictationFromKeyboard { signalKeyboardDictationAbandoned(reason: message + " Your recording is saved in Murmur.") }
         presentError(message)
+        captureSettled()
     }
 
     private func beginFinalization() {
@@ -172,6 +183,7 @@ final class CaptureCoordinator: ObservableObject {
         keyboardCompletionMessage = nil
         keyboardDictationSessionID = nil
         isDictationFromKeyboard = false
+        if !isProcessing { captureSettled() }
     }
 
     /// Rebuilds the audio session and retries whatever just failed, so a
@@ -180,6 +192,7 @@ final class CaptureCoordinator: ObservableObject {
         let wasKeyboardDictation = isDictationFromKeyboard
         clearErrorMessage()
         Task {
+            endStandby(.audioUnavailable)
             await recorder.recoverAudioSession()
             if wasKeyboardDictation {
                 dictationTask?.cancel()
@@ -234,6 +247,7 @@ final class CaptureCoordinator: ObservableObject {
             if captureDestination == .keyboard { captureDestination = .note }
             isDictationFromKeyboard = false
             keyboardDictationSessionID = nil
+            inPlaceSessionID = nil
             dictationTask?.cancel()
             dictationTask = Task { await startRecording() }
         }
@@ -250,11 +264,18 @@ final class CaptureCoordinator: ObservableObject {
 
     private func startRecording() async {
         guard !captureStartPending, !recorder.isRecording, !isProcessing,
-              let operationID = lifecycle.begin(sessionID: keyboardDictationSessionID) else { return }
+              let operationID = lifecycle.begin(sessionID: keyboardDictationSessionID) else {
+            if inPlaceSessionID != nil, !isCapturing { requestForegroundFallback() }
+            return
+        }
         captureStartPending = true
         defer {
             captureStartPending = false
-            if !recorder.isRecording, !isProcessing { lifecycle.finish(operationID) }
+            if !recorder.isRecording, !isProcessing {
+                lifecycle.finish(operationID)
+                if standby.isBusy { captureSettled() }
+                publishLease()
+            }
         }
         clearErrorMessage()
         await recorder.requestPermission()
@@ -272,8 +293,9 @@ final class CaptureCoordinator: ObservableObject {
         // Activating the audio session is refused while the app is still coming
         // to the foreground, which is exactly when a keyboard-initiated
         // dictation starts. Wait for it to be active instead of failing.
+        let inPlace = inPlaceSessionID != nil && inPlaceSessionID == keyboardDictationSessionID
         var waited = 0
-        while UIApplication.shared.applicationState != .active, waited < 30 {
+        while !inPlace, UIApplication.shared.applicationState != .active, waited < 30 {
             do {
                 try await Task.sleep(for: .milliseconds(100))
             } catch {
@@ -282,7 +304,12 @@ final class CaptureCoordinator: ObservableObject {
             }
             waited += 1
         }
-        guard UIApplication.shared.applicationState == .active, !Task.isCancelled else {
+        if inPlace, !recorder.isWarmEngineHealthy {
+            releaseCaptureLease()
+            requestForegroundFallback()
+            return
+        }
+        guard inPlace || UIApplication.shared.applicationState == .active, !Task.isCancelled else {
             releaseCaptureLease()
             if !Task.isCancelled { presentError("Open Murmur to start the microphone.") }
             return
@@ -315,6 +342,13 @@ final class CaptureCoordinator: ObservableObject {
             releaseCaptureLease()
             return
         } catch {
+            if inPlace {
+                try? draftStore.discard(draft)
+                activeDraft = nil
+                releaseCaptureLease()
+                requestForegroundFallback()
+                return
+            }
             if case RecordingError.noPermission = error {
                 showMicPermissionAlert = recorder.permissionDenied
                 handleRecordingStartFailure(error)
@@ -335,6 +369,16 @@ final class CaptureCoordinator: ObservableObject {
                 return
             }
         }
+        if inPlace, SharedDefaults.currentDictationSessionID() != keyboardDictationSessionID {
+            recorder.stopRecording()
+            recorder.cleanupRecording()
+            try? draftStore.discard(draft)
+            activeDraft = nil
+            isDictationFromKeyboard = false
+            keyboardDictationSessionID = nil
+            releaseCaptureLease()
+            return
+        }
         guard !Task.isCancelled, activeDraft?.id == draft.id else {
             recorder.stopRecording()
             recorder.cleanupRecording()
@@ -352,6 +396,10 @@ final class CaptureCoordinator: ObservableObject {
         recordingStartedAt = Date()
         MurmurDictationLiveActivity.start()
         startLivePreview()
+        defer {
+            beginStandbyCapture()
+            publishLease()
+        }
 
         // Trust the shared session as well as the local flag: a duplicate
         // request can consume the one-shot flag before this runs, and then the
@@ -399,24 +447,274 @@ final class CaptureCoordinator: ObservableObject {
         presentError(message)
     }
 
-    /// Keeps the app-group heartbeat fresh while this process is alive, so the
-    /// keyboard knows it can request a warm dictation without a redirect.
-    private func startHeartbeat() {
-        heartbeatTask?.cancel()
-        SharedDefaults.markAppAlive()
-        heartbeatTask = Task { @MainActor in
-            while !Task.isCancelled {
-                SharedDefaults.markAppAlive()
-                try? await Task.sleep(for: .seconds(1))
+    // MARK: - Background Session
+
+    private var isCapturing: Bool {
+        captureStartPending || recorder.isStarting || recorder.isRecording || isProcessing
+    }
+
+    private var standbyDuration: TimeInterval {
+        StandbyPolicy.effectiveDuration(
+            minutes: MurmurPreferences.sessionDuration.minutes,
+            lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled
+        )
+    }
+
+    /// Commands arrive while the scene is in the background, where SwiftUI
+    /// change handlers are not guaranteed to run.
+    private func observeCommands() {
+        appState.$shouldStartDictation.dropFirst().filter { $0 }.receive(on: DispatchQueue.main).sink { [weak self] _ in
+            self?.handleStartDictationRequest()
+        }.store(in: &subscriptions)
+        appState.$shouldStopDictation.dropFirst().filter { $0 }.receive(on: DispatchQueue.main).sink { [weak self] _ in
+            guard let self, appState.shouldStopDictation else { return }
+            appState.shouldStopDictation = false
+            handleKeyboardStopRequest()
+        }.store(in: &subscriptions)
+        appState.$captureRequest.dropFirst().compactMap { $0 }.receive(on: DispatchQueue.main).sink { [weak self] _ in
+            self?.handleCaptureRequest()
+        }.store(in: &subscriptions)
+        appState.$pauseRequest.dropFirst().compactMap { $0 }.receive(on: DispatchQueue.main).sink { [weak self] _ in
+            guard let self, let paused = appState.pauseRequest else { return }
+            appState.pauseRequest = nil
+            setRecordingPaused(paused)
+        }.store(in: &subscriptions)
+        appState.$pauseRequestSequence.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
+            guard let self, let paused = SharedDefaults.consumePauseRequest(sessionID: keyboardDictationSessionID) else { return }
+            setRecordingPaused(paused)
+        }.store(in: &subscriptions)
+        transcriptionService.$modelState.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
+            self?.publishLease()
+        }.store(in: &subscriptions)
+        DarwinNotificationCenter.observe(.dictationRequested) { [weak self] in
+            Task { @MainActor in self?.handleInPlaceRequest() }
+        }
+        DarwinNotificationCenter.observe(.endStandbyRequested) { [weak self] in
+            Task { @MainActor in
+                if SharedDefaults.consumeEndStandbyRequest() { self?.endStandby(.userEnded) }
             }
         }
+    }
+
+    private func observeSystemPressure() {
+        let center = NotificationCenter.default
+        center.publisher(for: UIApplication.didReceiveMemoryWarningNotification).receive(on: DispatchQueue.main).sink { [weak self] _ in
+            self?.handleMemoryWarning()
+        }.store(in: &subscriptions)
+        center.publisher(for: ProcessInfo.thermalStateDidChangeNotification).receive(on: DispatchQueue.main).sink { [weak self] _ in
+            self?.checkThermalState()
+        }.store(in: &subscriptions)
+        center.publisher(for: .NSProcessInfoPowerStateDidChange).receive(on: DispatchQueue.main).sink { [weak self] _ in
+            self?.standbyDurationChanged()
+        }.store(in: &subscriptions)
+        center.publisher(for: UIApplication.didEnterBackgroundNotification).receive(on: DispatchQueue.main).sink { [weak self] _ in
+            guard let self, standby.isActive, !isCapturing else { return }
+            standby.updateDuration(standbyDuration, now: Date())
+            refreshStandbyActivity()
+            publishLease()
+        }.store(in: &subscriptions)
+        center.publisher(for: UIApplication.didBecomeActiveNotification).receive(on: DispatchQueue.main).sink { [weak self] _ in
+            self?.publishLease()
+        }.store(in: &subscriptions)
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        source.setEventHandler { [weak self, weak source] in
+            guard let event = source?.data else { return }
+            let level: MemoryPressureLevel = event.contains(.critical) ? .critical : .warning
+            MainActor.assumeIsolated { self?.handleMemoryPressure(level) }
+        }
+        source.resume()
+        memoryPressureSource = source
+    }
+
+    private func checkThermalState() {
+        guard ProcessInfo.processInfo.thermalState == .critical, standby.isActive, !isCapturing else { return }
+        endStandby(.thermal)
+    }
+
+    private func handleInPlaceRequest() {
+        let state = SharedDefaults.dictationState()
+        guard state.phase == .preparing, let sessionID = state.sessionID,
+              SharedDefaults.isInPlaceSession(sessionID) else { return }
+        if isCapturing {
+            if keyboardDictationSessionID == sessionID { publishLease() }
+            else { SharedDefaults.abandonDictationSession(reason: "Finish the current dictation in Murmur first.") }
+            return
+        }
+        guard standby.isActive, !standby.hasExpired(now: Date()), recorder.isWarmEngineHealthy else {
+            endStandby(standby.hasExpired(now: Date()) ? .idleTimeout : .audioUnavailable)
+            fallbackSessionID = sessionID
+            publishLease()
+            return
+        }
+        _ = SharedDefaults.consumeDictationRequested()
+        dictationTask?.cancel()
+        fallbackSessionID = nil
+        inPlaceSessionID = sessionID
+        isDictationFromKeyboard = true
+        keyboardDictationSessionID = sessionID
+        keyboardCompletionMessage = nil
+        captureDestination = .keyboard
+        standby.captureBegan(now: Date())
+        publishLease()
+        dictationTask = handleDictationRequest()
+    }
+
+    private func requestForegroundFallback() {
+        guard let sessionID = inPlaceSessionID else { return }
+        inPlaceSessionID = nil
+        endStandby(.audioUnavailable)
+        keyboardDictationSessionID = nil
+        isDictationFromKeyboard = false
+        fallbackSessionID = sessionID
+        if UIApplication.shared.applicationState == .active {
+            Task { @MainActor [weak self] in
+                guard let self, fallbackSessionID == sessionID else { return }
+                appState.shouldStartDictation = true
+            }
+        }
+        publishLease()
+    }
+
+    private func beginStandbyCapture() {
+        if standby.isActive {
+            standby.captureBegan(now: Date())
+            return
+        }
+        guard isDictationFromKeyboard, standbyDuration > 0,
+              ProcessInfo.processInfo.thermalState != .critical,
+              recorder.holdEngine() else { return }
+        standby.arm(duration: standbyDuration, now: Date(), busy: true)
+    }
+
+    /// Opens a background session from the app without recording anything.
+    func startStandby() {
+        guard !isCapturing, !isStartingStandby, !standby.isActive, standbyDuration > 0 else { return }
+        isStartingStandby = true
+        clearErrorMessage()
+        Task {
+            defer { isStartingStandby = false }
+            await recorder.requestPermission()
+            guard recorder.hasPermission else {
+                showMicPermissionAlert = true
+                return
+            }
+            guard UIApplication.shared.applicationState == .active, !isCapturing else { return }
+            do {
+                try await recorder.startWarmEngine()
+            } catch {
+                presentError(error.localizedDescription)
+                return
+            }
+            guard standby.arm(duration: standbyDuration, now: Date(), busy: false) else {
+                recorder.releaseWarmEngine()
+                return
+            }
+            prepareModel()
+            refreshStandbyActivity()
+            publishLease()
+        }
+    }
+
+    func endStandby(_ reason: StandbyEndReason) {
+        let wasActive = standby.isActive
+        standby.end(reason)
+        recorder.releaseWarmEngine()
+        guard wasActive else { return }
+        if !recorder.isRecording { MurmurDictationLiveActivity.end() }
+        publishLease()
+    }
+
+    func standbyDurationChanged() {
+        guard standby.isActive else { return }
+        standby.updateDuration(standbyDuration, now: Date())
+        if !standby.isActive {
+            recorder.releaseWarmEngine()
+            if !recorder.isRecording { MurmurDictationLiveActivity.end() }
+        } else if !isCapturing {
+            refreshStandbyActivity()
+        }
+        publishLease()
+    }
+
+    private func captureSettled() {
+        inPlaceSessionID = nil
+        if standby.captureEnded(now: Date()) {
+            unloadIdleModel()
+        }
+        checkThermalState()
+        if standby.isActive {
+            refreshStandbyActivity()
+        } else {
+            MurmurDictationLiveActivity.end()
+        }
+        publishLease()
+    }
+
+    private func refreshStandbyActivity() {
+        guard let expiry = standby.expiresAt else { return }
+        MurmurDictationLiveActivity.showStandby(until: expiry)
+    }
+
+    private func unloadIdleModel() {
+        SharedDefaults.setModelReady(false, progressText: nil)
+        Task { await transcriptionService.unloadModel() }
+    }
+
+    private func publishLease(notify: Bool = true) {
+        let model: StandbyModelState = switch transcriptionService.modelState {
+        case .loaded: .ready
+        case .loading: .loading
+        case .unloaded: .unloaded
+        case .error: .failed
+        }
+        SharedDefaults.publishStandbyLease(StandbyLease(
+            processID: processID,
+            heartbeat: Date(),
+            expiresAt: standby.expiresAt,
+            model: model,
+            modelLabel: transcriptionService.selection.label,
+            captureSessionID: isDictationFromKeyboard ? keyboardDictationSessionID : nil,
+            fallbackSessionID: fallbackSessionID,
+            endReason: standby.endReason
+        ), notify: notify)
+    }
+
+    /// Keeps the app-group lease fresh and enforces the idle timeout.
+    private func startHeartbeat() {
+        heartbeatTask?.cancel()
+        publishLease()
+        heartbeatTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self else { return }
+                tick()
+            }
+        }
+    }
+
+    private func tick() {
+        if SharedDefaults.consumeEndStandbyRequest() { endStandby(.userEnded) }
+        if standby.isActive {
+            recorder.expireUnhealthyEngine()
+            if standby.hasExpired(now: Date()), !isCapturing { endStandby(.idleTimeout) }
+        }
+        if standby.isActive, !isCapturing {
+            let state = SharedDefaults.dictationState()
+            if state.phase == .preparing, let id = state.sessionID, SharedDefaults.isInPlaceSession(id) {
+                handleInPlaceRequest()
+            }
+        }
+        if let id = keyboardDictationSessionID, recorder.isRecording, SharedDefaults.isStopPending(sessionID: id) {
+            handleKeyboardStopRequest()
+        }
+        publishLease(notify: false)
     }
 
     func stopAndTranscribe() {
         appState.isCapturing = false
         guard !isProcessing, let draft = activeDraft else { return }
         beginFinalization()
-        MurmurDictationLiveActivity.end()
+        if !standby.isActive { MurmurDictationLiveActivity.end() }
         recorder.stopRecording()
         recorder.cleanupRecording()
         recordingStartedAt = nil
@@ -442,6 +740,7 @@ final class CaptureCoordinator: ObservableObject {
         processingDraft = draft
         processingCancellationRequested = false
         isProcessing = true
+        standby.captureBegan(now: Date())
         if !holdsCaptureLease {
             transcriptionService.beginCapture(defaultEngine: .defaultEngine(for: draft.languageCode))
             holdsCaptureLease = true
@@ -467,6 +766,7 @@ final class CaptureCoordinator: ObservableObject {
                 }
                 lifecycle.finish(operationID)
                 releaseCaptureLease()
+                captureSettled()
                 endFinalization()
             }
             var latestDraft = draft
@@ -622,6 +922,7 @@ final class CaptureCoordinator: ObservableObject {
         do { try draftStore.update(draft, message: "Kept for later. Retry when you are ready.") }
         catch { presentError(error.localizedDescription) }
         if isDictationFromKeyboard { signalKeyboardDictationAbandoned(reason: "Recording kept in Murmur for later.") }
+        captureSettled()
     }
 
     func handleStartDictationRequest() {
@@ -636,6 +937,8 @@ final class CaptureCoordinator: ObservableObject {
 
             // Cancel any prior stale / background task before starting new work.
             dictationTask?.cancel()
+            inPlaceSessionID = nil
+            fallbackSessionID = nil
 
             // The keyboard's session id is the source of truth for whether
             // this dictation belongs to it — the one-shot request flag can
@@ -661,6 +964,7 @@ final class CaptureCoordinator: ObservableObject {
             return
         }
         captureDestination = request.destination
+        inPlaceSessionID = nil
         isDictationFromKeyboard = false
         keyboardDictationSessionID = nil
         dictationTask?.cancel()
@@ -682,21 +986,29 @@ final class CaptureCoordinator: ObservableObject {
     // MARK: - Memory Warning
 
     func handleMemoryWarning() {
-        // Only unload the model if we are NOT actively recording or transcribing.
-        // This prevents data loss during an in-progress dictation.
-        guard !recorder.isRecording, !isProcessing, !transcriptionService.isTranscribing else {
-            print("[Murmur] Memory warning received but recording/transcribing is active — skipping model unload.")
-            return
+        handleMemoryPressure(.warning)
+    }
+
+    func handleMemoryPressure(_ level: MemoryPressureLevel) {
+        let now = Date()
+        if level == .warning, let last = lastMemoryWarning, now.timeIntervalSince(last) < 2 { return }
+        lastMemoryWarning = now
+        switch standby.respond(to: level, capturing: isCapturing, now: now) {
+        case .unloadModelAfterCapture:
+            break
+        case .unloadModel:
+            unloadIdleModel()
+            if standby.isActive { refreshStandbyActivity() }
+        case .endStandbyAndUnload:
+            recorder.releaseWarmEngine()
+            MurmurDictationLiveActivity.end()
+            unloadIdleModel()
         }
-        print("[Murmur] Memory warning received — unloading WhisperKit model to free memory.")
-        SharedDefaults.setModelReady(false, progressText: nil)
-        Task {
-            await transcriptionService.unloadModel()
-        }
+        publishLease()
     }
 
     private func signalKeyboardDictationAbandoned(reason: String) {
-        MurmurDictationLiveActivity.end()
+        if !standby.isActive { MurmurDictationLiveActivity.end() }
         SharedDefaults.abandonDictationSession(reason: saneErrorText(reason))
         SharedDefaults.setDictationRequested(false)
         keyboardCompletionMessage = nil
