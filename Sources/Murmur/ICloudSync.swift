@@ -115,7 +115,7 @@ final class ICloudSync: ObservableObject {
         guard enabled != isEnabled else { return }
         isEnabled = enabled
         defaults.set(enabled, forKey: Keys.enabled)
-        resetProgress()
+        // Progress stays so turning sync back on keeps edits made while it was off.
         if enabled {
             start()
         } else {
@@ -131,8 +131,6 @@ final class ICloudSync: ObservableObject {
         guard included != includesAPIKeys else { return }
         includesAPIKeys = included
         defaults.set(included, forKey: Keys.includesAPIKeys)
-        keyFingerprints = [:]
-        defaults.removeObject(forKey: Keys.keyFingerprints)
         sync()
     }
 
@@ -265,12 +263,11 @@ final class ICloudSync: ObservableObject {
             }
 
             if local != base.local {
-                let changedAt = max(now().timeIntervalSince1970, base.record.modifiedAt.nextUp)
-                if let remote, remote.modifiedAt > changedAt {
-                    restore(remote)
-                } else {
-                    upload(Record(value: local, modifiedAt: changedAt))
-                }
+                // An unsynced edit here wins and is ordered after any record
+                // already seen, so another device's fast clock can't erase it.
+                let latest = max(base.record.modifiedAt, remote?.modifiedAt ?? 0)
+                let changedAt = max(now().timeIntervalSince1970, latest.nextUp)
+                upload(Record(value: local, modifiedAt: changedAt))
             } else if let remote {
                 guard remote != base.record else { continue }
                 if remote.modifiedAt >= base.record.modifiedAt {
