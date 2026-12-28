@@ -317,8 +317,9 @@ final class ICloudSync: ObservableObject {
                 if preference.id == "personalDictionary" {
                     // Apply the merged dictionary even when the upload cannot fit,
                     // so a size trim does not leave this device on the old list.
-                    // Leave the previous baseline in place until the upload lands,
-                    // and keep the upload pending so the next sync retries it.
+                    // Keep the last uploaded record until this upload succeeds,
+                    // but remember the list that was applied so a retry does not
+                    // treat those pulled entries as new local edits.
                     let uploaded = merged == remote || store(merged)
                     var applied = local == merged.value
                     if !applied, preference.write(merged.value) {
@@ -329,6 +330,12 @@ final class ICloudSync: ObservableObject {
                         plan.baseline[preference.id] = Baseline(record: merged, local: preference.read())
                         plan.pendingUploads.remove(preference.id)
                     } else if !uploaded {
+                        if applied, let previous = plan.baseline[preference.id] {
+                            plan.baseline[preference.id] = Baseline(
+                                record: previous.record,
+                                local: preference.read()
+                            )
+                        }
                         plan.pendingUploads.insert(preference.id)
                     }
                 } else if merged == remote || store(merged) {
