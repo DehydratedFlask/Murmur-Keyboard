@@ -135,7 +135,9 @@ struct DictationDestination: Codable {
     }
 
     mutating func observe(_ current: KeyboardSuggestionContext?) {
-        guard isValid else { return }
+        // UIKit briefly withholds the proxy during app switches. Unknown is
+        // not a new destination. Wait for positive proof before inserting.
+        guard isValid, let current else { return }
         if fingerprint != Self.fingerprint(sessionID: sessionID, context: current) {
             fingerprint = nil
         }
@@ -143,7 +145,12 @@ struct DictationDestination: Codable {
 
     mutating func allowsAutomaticInsertion(session: String, current: KeyboardSuggestionContext?, review: Bool) -> Bool {
         guard session == sessionID else { return false }
-        observe(review ? nil : current)
+        if review {
+            fingerprint = nil
+            return false
+        }
+        guard let current else { return false }
+        observe(current)
         return isValid
     }
 }

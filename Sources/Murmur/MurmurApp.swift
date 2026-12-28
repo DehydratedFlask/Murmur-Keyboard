@@ -10,7 +10,6 @@ struct MurmurApp: App {
 
     init() {
         SharedDefaults.migrateDictationPreferences()
-        SharedDefaults.languageNames = Dictionary(uniqueKeysWithValues: DictationLanguage.all.map { ($0.code, $0.name) })
         let previous = SharedDefaults.dictationState()
         if previous.phase == .recording || previous.phase == .paused || previous.phase == .processing {
             SharedDefaults.abandonDictationSession(reason: "The previous recording was interrupted. Open Murmur to recover it.")

@@ -156,6 +156,7 @@ enum SharedDefaults {
         FormattingStyleChoice(rawValue: "chat", title: "Chat"),
         FormattingStyleChoice(rawValue: "email", title: "Email"),
         FormattingStyleChoice(rawValue: "notes", title: "Notes"),
+        FormattingStyleChoice(rawValue: "coding", title: "Coding"),
         FormattingStyleChoice(rawValue: "search", title: "Search"),
         FormattingStyleChoice(rawValue: "verbatim", title: "Verbatim"),
     ]
@@ -170,8 +171,16 @@ enum SharedDefaults {
     }
 
     static var selectedLanguages: [String] {
-        get { suite.stringArray(forKey: "dictationSelectedLanguages") ?? ["en"] }
-        set { suite.set(newValue.isEmpty ? ["en"] : newValue, forKey: "dictationSelectedLanguages") }
+        get {
+            let allowed = languageNames
+            let selected = (suite.stringArray(forKey: "dictationSelectedLanguages") ?? []).filter { allowed[$0] != nil }
+            return selected.isEmpty ? ["en"] : selected
+        }
+        set {
+            let allowed = languageNames
+            let selected = newValue.filter { allowed[$0] != nil }
+            suite.set(selected.isEmpty ? ["en"] : selected, forKey: "dictationSelectedLanguages")
+        }
     }
 
     static var languageNames: [String: String] {

@@ -9,6 +9,7 @@ enum DictationSurface: String, CaseIterable, Identifiable, Sendable {
     case chat
     case email
     case notes
+    case coding
     case search
     case verbatim
 
@@ -21,6 +22,7 @@ enum DictationSurface: String, CaseIterable, Identifiable, Sendable {
         case .chat: return "Chat"
         case .email: return "Email"
         case .notes: return "Notes"
+        case .coding: return "Coding"
         case .search: return "Search"
         case .verbatim: return "Verbatim"
         }
@@ -36,6 +38,8 @@ enum DictationSurface: String, CaseIterable, Identifiable, Sendable {
             return "Short, conversational messages"
         case .email:
             return "Greeting, paragraphs and sign-off kept"
+        case .coding:
+            return "Turn a request into a coding prompt with numbered steps"
         case .notes:
             return "Scannable lines and lists"
         case .search:
@@ -622,6 +626,11 @@ enum TranscriptCleanupService {
         let prepared = applyDictionaryAliases(in: sanitized, dictionary: dictionary)
         guard !prepared.isEmpty else { return "" }
 
+        if surface == .coding {
+            // General punctuation cleanup can alter identifiers, paths and version numbers.
+            return codingPrompt(prepared)
+        }
+
         let fallback = TextProcessor.process(prepared)
         guard prepared.split(whereSeparator: \.isWhitespace).count >= 4 else {
             return fallback
@@ -652,6 +661,22 @@ enum TranscriptCleanupService {
         #endif
 
         return TextProcessor.containsReservedMetadata(fallback) ? "" : fallback
+    }
+
+    private static func codingPrompt(_ text: String) -> String {
+        guard !TextProcessor.containsReservedMetadata(text) else { return "" }
+        let items = text.replacingOccurrences(
+            of: #"(?i)[,;]?\s+(?:and\s+)?then\s+|(?<=[.!?。！？])\s+|;\s+"#,
+            with: "\n", options: .regularExpression
+        ).split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard let goal = items.first else { return "" }
+        var sections = ["## Goal\n\(goal)"]
+        let requirements = items.dropFirst().enumerated().map { "\($0.offset + 1). \($0.element)" }
+        if !requirements.isEmpty {
+            sections.append("## Requirements\n" + requirements.joined(separator: "\n"))
+        }
+        sections.append("## Deliverable\nImplement the request, verify the result, and report any remaining issues.")
+        return sections.joined(separator: "\n\n")
     }
 
     private static func applyDictionaryAliases(
@@ -1032,6 +1057,8 @@ private enum FoundationModelTranscriptRefiner {
             punctuation at the end and no leading capital unless it is a \
             proper noun.
             """
+        case .coding:
+            return "" // Structured locally after speech cleanup.
         case .verbatim:
             return """
 
@@ -1100,7 +1127,7 @@ private enum FoundationModelTranscriptRefiner {
 
     private static func surfaceExamples(for surface: DictationSurface) -> String {
         switch surface {
-        case .automatic, .general, .verbatim:
+        case .automatic, .general, .verbatim, .coding:
             return ""
         case .chat:
             return """

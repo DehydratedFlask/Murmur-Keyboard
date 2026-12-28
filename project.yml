@@ -12,6 +12,9 @@ settings:
     CODE_SIGN_STYLE: Automatic
 
 packages:
+  MoonshineVoice:
+    url: https://github.com/moonshine-ai/moonshine-swift.git
+    exactVersion: "0.1.6"
   WhisperKit:
     url: https://github.com/argmaxinc/WhisperKit.git
     from: "0.17.0"
@@ -27,6 +30,7 @@ targets:
       - Sources/Murmur
       - Sources/Shared
     dependencies:
+      - package: MoonshineVoice
       - package: WhisperKit
       - package: FluidAudio
       - target: MurmurKeyboard
@@ -44,8 +48,8 @@ targets:
       properties:
         CFBundleDisplayName: Murmur
         CFBundleIconName: AppIcon
-        CFBundleShortVersionString: "3.1.2"
-        CFBundleVersion: "15"
+        CFBundleShortVersionString: "3.1.3"
+        CFBundleVersion: "16"
         ITSAppUsesNonExemptEncryption: false
         NSSupportsLiveActivities: true
         CFBundleURLTypes:
@@ -81,8 +85,8 @@ targets:
       path: Sources/MurmurKeyboard/Info.plist
       properties:
         CFBundleDisplayName: Murmur
-        CFBundleShortVersionString: "3.1.2"
-        CFBundleVersion: "15"
+        CFBundleShortVersionString: "3.1.3"
+        CFBundleVersion: "16"
         NSExtension:
           NSExtensionAttributes:
             IsASCIICapable: true
@@ -107,8 +111,8 @@ targets:
       path: Sources/MurmurWidget/Info.plist
       properties:
         CFBundleDisplayName: Murmur
-        CFBundleShortVersionString: "3.1.2"
-        CFBundleVersion: "15"
+        CFBundleShortVersionString: "3.1.3"
+        CFBundleVersion: "16"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
 

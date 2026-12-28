@@ -104,8 +104,10 @@ struct DictateView: View {
             .pickerStyle(.segmented)
             HStack {
                 Menu {
-                    Button("Detect automatically") { automaticLanguage = true }
-                    ForEach(DictationLanguage.all) { language in
+                    if SharedDefaults.languageNames.count > 1 {
+                        Button("Detect automatically") { automaticLanguage = true }
+                    }
+                    ForEach(DictationLanguage.available) { language in
                         Button(language.name) {
                             SharedDefaults.selectedLanguages = [language.code]
                             selectedLanguageCode = language.code
@@ -129,7 +131,7 @@ struct DictateView: View {
     }
 
     private var languageTitle: String {
-        if automaticLanguage { return "Auto language" }
+        if automaticLanguage && SharedDefaults.languageNames.count > 1 { return "Auto language" }
         return DictationLanguage.named(selectedLanguageCode)?.name ?? "English"
     }
 }

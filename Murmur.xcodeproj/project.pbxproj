@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		92E4016D915EA080EA0823A4 /* MoonshineVoice in Frameworks */ = {isa = PBXBuildFile; productRef = F8ADEE216D8569E56F68CE5B /* MoonshineVoice */; };
 		B245917182578C8E8B5ED9D9 /* DictationIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA4E47EBB25F17F21AFED6C9 /* DictationIntents.swift */; };
 		C6F1E8F88B914112B7FFD7BE /* TranscriptEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83E630941DEB76331065AD9B /* TranscriptEditorView.swift */; };
 		7DF84EE4AE181DF4B9E0D430 /* RecordingDraftStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E739EF1FADFE80736765782E /* RecordingDraftStore.swift */; };
@@ -138,6 +139,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				CCA6160297EC5A1677B8106D /* WhisperKit in Frameworks */,
+				92E4016D915EA080EA0823A4 /* MoonshineVoice in Frameworks */,
 				92E4016D915EA080EA0823A4 /* FluidAudio in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -278,6 +280,7 @@
 			name = Murmur;
 			packageProductDependencies = (
 				A2BDAA3B98771B1C1E1439F5 /* WhisperKit */,
+				F8ADEE216D8569E56F68CE5B /* MoonshineVoice */,
 				428C87E32996A89D6D2D668E /* FluidAudio */,
 			);
 			productName = Murmur;
@@ -334,6 +337,7 @@
 			mainGroup = 55AFDC8326A0474CEB29A9C9;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
+				3386F212FA9A5A0F512FD716 /* XCRemoteSwiftPackageReference "moonshine-swift" */,
 				59B239C2D2227D51C967A8E5 /* XCRemoteSwiftPackageReference "FluidAudio" */,
 				9AD1147740F2028ECA243454 /* XCRemoteSwiftPackageReference "WhisperKit" */,
 			);
@@ -721,6 +725,14 @@
 /* End XCConfigurationList section */
 
 /* Begin XCRemoteSwiftPackageReference section */
+		3386F212FA9A5A0F512FD716 /* XCRemoteSwiftPackageReference "moonshine-swift" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/moonshine-ai/moonshine-swift.git";
+			requirement = {
+				kind = exactVersion;
+				version = 0.1.6;
+			};
+		};
 		59B239C2D2227D51C967A8E5 /* XCRemoteSwiftPackageReference "FluidAudio" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/FluidInference/FluidAudio.git";
@@ -740,6 +752,11 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		F8ADEE216D8569E56F68CE5B /* MoonshineVoice */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 3386F212FA9A5A0F512FD716 /* XCRemoteSwiftPackageReference "moonshine-swift" */;
+			productName = MoonshineVoice;
+		};
 		428C87E32996A89D6D2D668E /* FluidAudio */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 59B239C2D2227D51C967A8E5 /* XCRemoteSwiftPackageReference "FluidAudio" */;

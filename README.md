@@ -1,9 +1,9 @@
 <div align="center">
 
-# Murmur 3.1.2
+# Murmur 3.1.3
 
 **The voice keyboard that speaks *your* language.**
-On-device transcription with Parakeet or Whisper, polished into the text you meant to write — never a verbatim dump of pauses and stutters.
+On-device transcription with Moonshine V2, Whisper, SenseVoice or Parakeet, polished into the text you meant to write — never a verbatim dump of pauses and stutters.
 
 [![iOS](https://img.shields.io/badge/iOS-17+-0af?logo=ios&logoColor=white)](#development)
 [![Swift](https://img.shields.io/badge/swift-6-F05138?logo=swift)](https://swift.org)
@@ -18,8 +18,8 @@ On-device transcription with Parakeet or Whisper, polished into the text you mea
 
 Dictation apps give you a transcript. Murmur gives you a **message**:
 
-- Transcribes speech on-device with [WhisperKit](https://github.com/argmaxinc/WhisperKit)
-  or [NVIDIA Parakeet](https://github.com/FluidInference/FluidAudio) on the Neural Engine
+- Transcribes speech on-device with [Moonshine V2](https://github.com/moonshine-ai/moonshine-v2), [WhisperKit](https://github.com/argmaxinc/WhisperKit), or [FluidAudio](https://github.com/FluidInference/FluidAudio) for SenseVoice and Parakeet
+- **Coding** turns spoken instructions into a prompt with a goal, numbered requirements and a request to verify the implementation
 - Restores sentence boundaries, capitalization, commas, periods, question marks, contractions, paragraph breaks
 - Removes filled pauses, repeated words, abandoned fragments, self-corrections, and ASR artifacts like `[Pause]` and `[BLANK_AUDIO]` — anywhere in a sentence, not just at the start
 - Voice-activity segmentation before transcription: only the stretches that contain speech reach the model, so a fan, a TV or room tone cannot turn into invented words
@@ -44,7 +44,7 @@ dictation. No swipe typing and no second keyboard to learn.
 
 Murmur runs a guarded two-stage process:
 
-1. **Transcribe** — Parakeet handles speech on device by default. The optional
+1. **Transcribe** — Moonshine V2 Small handles speech on device by default. The optional
    WhisperKit engine handles 16 kHz audio with VAD, silence
    suppression, and personal-dictionary prompt tokens.
 2. **Polish** — on supported devices, Apple Foundation Models acts as a narrow
@@ -66,8 +66,8 @@ public — Murmur bundles nothing of it).
 iOS doesn't let third-party keyboards record audio directly, so Murmur uses a
 handoff:
 
-1. Install Murmur and complete the speech model download during setup.
-2. Add Murmur in iOS Settings and turn on **Allow Full Access**. Return to setup and type a letter with Murmur on each of the two test pages.
+1. Choose a model and tap **Install and Continue**. Setup can continue while the model downloads.
+2. Add Murmur in iOS Settings and turn on **Allow Full Access**. Return to setup and type a letter with Murmur in the test field to verify both keyboard input and Full Access.
 3. Tap **Start** on the Murmur keyboard.
 4. Once the swipe guide appears, swipe right along the bottom bar to return
    to your app. Murmur keeps listening in the background.
@@ -100,7 +100,7 @@ WhisperKit, optional cloud providers, and the local cleanup model.
 
 - Interrupted/failed recordings stay in **Saved recording** cards. Retry the same audio, keep it for later, export it, or discard it. Successful transcription removes recovery audio after history is saved.
 - Tap history to edit text, restore original recognition output or polished text, and save a confirmed spelling correction to Vocabulary. Older history remains readable; originals are available only for new dictations.
-- Parakeet is the default for automatic detection and supported languages. If your selected language needs Whisper, Murmur chooses it automatically unless you’ve explicitly chosen an engine. Earlier Whisper model choices are preserved. Change the engine or check download status in **Settings → On-device models**. Optional cloud transcription has its own page under **Settings → Cloud dictation**.
+- Moonshine V2 Tiny, Small (default) and Medium support English. SenseVoice Small supports English, Mandarin, Cantonese, Japanese and Korean. Whisper Tiny, Base and Small support 99 languages. Parakeet supports 25. Changing models filters the language menus. Murmur preserves existing model choices. Change the engine or check download status in **Settings → On-device models**. Optional cloud transcription has its own page under **Settings → Cloud dictation**.
 - Pause/resume a recording and choose **Quick message**, **Thinking time**, or **Stop manually** in Settings. Live preview shows provisional recent speech using the existing local model.
 - Open the keyboard’s sliders menu to change **Formatting style** or **Dictation language**. Enable **Review before inserting** to review or edit finished text before inserting it.
 - Add **Dictate to Clipboard**, **Capture a Voice Note**, or **Finish Dictation** in Shortcuts. Assign a capture shortcut to the Action Button; running it again during recording finishes the session. These shortcuts open Murmur and use its capture UI.

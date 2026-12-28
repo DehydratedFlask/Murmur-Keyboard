@@ -3,13 +3,6 @@ import UIKit
 
 private let onboardingAccent = Color(red: 0.39, green: 0.28, blue: 0.95)
 
-/// Required setup sequence:
-/// 1. Welcome
-/// 2. Microphone access (mandatory)
-/// 3. Speech model readiness (mandatory)
-/// 4. Add Murmur, enable Full Access, and type in the first test field
-/// 5. Confirm Full Access with a second typing test
-/// 6. Ready summary (only reachable once every requirement is satisfied)
 struct OnboardingView: View {
     @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
     private var completionBinding: Binding<Bool> {
@@ -31,6 +24,7 @@ struct OnboardingView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var progress = OnboardingProgress()
+    @State private var chosenModel: ModelSelection?
     @State private var attemptID: String?
     @State private var attemptStartedAt: Date?
     @State private var lastTestFieldChange: Date?
@@ -104,7 +98,7 @@ struct OnboardingView: View {
         .tint(onboardingAccent)
         .onAppear(perform: beginOnboarding)
         .onChange(of: keyboardTestText) { oldText, newText in
-            guard (progress.currentStep == .keyboard || progress.currentStep == .fullAccess),
+            guard progress.currentStep == .keyboard,
                   newText.count > oldText.count,
                   newText.contains(where: { $0.isLetter || $0.isNumber }) else { return }
             lastTestFieldChange = Date()
@@ -120,7 +114,7 @@ struct OnboardingView: View {
             if phase == .background {
                 // Settings may revoke Full Access without another keyboard write.
                 if progress.currentStep == .ready { _ = progress.goBack() }
-                if progress.currentStep == .keyboard || progress.currentStep == .fullAccess {
+                if progress.currentStep == .keyboard {
                     progress.resetKeyboardTest()
                     endKeyboardTest()
                 }
@@ -130,7 +124,6 @@ struct OnboardingView: View {
             }
         }
         .onChange(of: recorder.hasPermission) { _, _ in refreshSetupStatus() }
-        .onChange(of: transcription.cachedModelBytes) { _, _ in refreshModelIfCached() }
         .onChange(of: transcription.modelState) { _, _ in refreshSetupStatus() }
         .onChange(of: progress.currentStep) { _, step in
             handleStepChange(step)
@@ -157,12 +150,11 @@ struct OnboardingView: View {
 
     private var stepTitle: String {
         switch progress.currentStep {
-        case .welcome: return "Step 1 of 6: Welcome"
-        case .microphone: return "Step 2 of 6: Microphone access"
-        case .model: return "Step 3 of 6: Speech model"
-        case .keyboard: return "Step 4 of 6: Add and test keyboard"
-        case .fullAccess: return "Step 5 of 6: Confirm Full Access"
-        case .ready: return "Step 6 of 6: Ready"
+        case .welcome: return "Step 1 of 5: Welcome"
+        case .microphone: return "Step 2 of 5: Microphone access"
+        case .model: return "Step 3 of 5: Speech model"
+        case .keyboard: return "Step 4 of 5: Add and test keyboard"
+        case .ready: return "Step 5 of 5: Ready"
         }
     }
 
@@ -173,7 +165,6 @@ struct OnboardingView: View {
         case .microphone: microphonePage
         case .model: modelPage
         case .keyboard: keyboardPage
-        case .fullAccess: fullAccessPage
         case .ready: readyPage
         }
     }
@@ -188,7 +179,7 @@ struct OnboardingView: View {
             }
 
             Button(action: goForward) {
-                Text(progress.currentStep == .ready ? "Continue to Murmur" : "Continue")
+                Text(progress.currentStep == .ready ? "Continue to Murmur" : progress.currentStep == .model ? "Install and Continue" : "Continue")
                     .font(.headline)
                     .frame(maxWidth: .infinity, minHeight: 44)
             }
@@ -225,8 +216,7 @@ struct OnboardingView: View {
             VStack(alignment: .leading, spacing: 12) {
                 requirementRow("Microphone access", systemImage: "mic.fill")
                 requirementRow("Offline speech model", systemImage: "arrow.down.circle.fill")
-                requirementRow("Add Murmur and allow Full Access", systemImage: "keyboard.fill")
-                requirementRow("Confirm Full Access by typing", systemImage: "lock.open.fill")
+                requirementRow("Add and test Murmur with Full Access", systemImage: "keyboard.fill")
             }
             .padding(16)
             .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -284,40 +274,13 @@ struct OnboardingView: View {
     }
 
     private var modelPage: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 12) {
             pageHeader(
-                title: "Prepare the speech model",
-                subtitle: "Download the speech model once so Murmur can transcribe on this device, offline.",
+                title: "Choose a speech model",
+                subtitle: "Tap Install and Continue to download your model while you finish setup. You can change it in Settings.",
                 systemImage: "arrow.down.circle.fill"
             )
-
-            switch transcription.modelState {
-            case .unloaded:
-                Text("First-time setup needs an internet connection.")
-                    .foregroundStyle(.secondary)
-                Button("Prepare Offline Transcription", action: prepareModel)
-                    .buttonStyle(.borderedProminent)
-                    .frame(minHeight: 44)
-                    .accessibilityIdentifier("onboarding-prepare-model")
-            case .loading:
-                ProgressView {
-                    Text("Preparing offline transcription")
-                }
-                Text(transcription.loadingProgress.isEmpty
-                     ? "Getting the speech model ready…"
-                     : transcription.loadingProgress)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            case .loaded:
-                successCard("Offline transcription is ready.")
-                Text("You can now turn recordings into text on this device.")
-                    .foregroundStyle(.secondary)
-            case .error(let message):
-                warningCard(message)
-                Button("Try Model Setup Again", action: prepareModel)
-                    .buttonStyle(.borderedProminent)
-                    .frame(minHeight: 44)
-            }
+            ModelChoices(selection: chosenModel ?? transcription.selection) { chosenModel = $0 }
         }
     }
 
@@ -354,58 +317,13 @@ struct OnboardingView: View {
             .id(OnboardingProgress.Step.keyboard)
 
             statusCard(
-                isDone: progress.keyboardDetected,
-                title: progress.keyboardDetected
-                    ? "Murmur keyboard detected"
-                    : "Waiting for the Murmur keyboard",
-                detail: progress.keyboardDetected
-                    ? "You typed with Murmur in the test field."
-                    : "Check that Full Access is on and type with Murmur, using the globe key to switch keyboards."
-            )
-
-            if let keyboardChecklist {
-                checklistCard(keyboardChecklist)
-            }
-
-            Button("Check Again", action: refreshSetupStatus)
-                .buttonStyle(.bordered)
-                .frame(minHeight: 44)
-                .accessibilityIdentifier("onboarding-check-again")
-        }
-    }
-
-    private var fullAccessPage: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            pageHeader(
-                title: "Confirm Full Access",
-                subtitle: "Type one more letter with the Murmur keyboard below. This checks that Full Access is still on.",
-                systemImage: "lock.open.fill"
-            )
-
-            Button("Open iOS Settings", action: openSettings)
-                .buttonStyle(.bordered)
-                .frame(minHeight: 44)
-                .accessibilityIdentifier("onboarding-open-settings")
-
-            if let settingsError {
-                Text(settingsError)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-
-            testField(
-                placeholder: "Type one more letter with Murmur"
-            )
-            .id(OnboardingProgress.Step.fullAccess)
-
-            statusCard(
                 isDone: progress.fullAccessGranted,
                 title: progress.fullAccessGranted
-                    ? "Full Access confirmed"
-                    : "Waiting for Full Access",
+                    ? "Murmur keyboard detected"
+                    : "Waiting for the Murmur keyboard",
                 detail: progress.fullAccessGranted
-                    ? "Murmur reported Full Access after you typed in the test field."
-                    : "If this check stalls, check Allow Full Access in Settings → General → Keyboard → Keyboards → Murmur."
+                    ? "You typed with Murmur in the test field."
+                    : "Check that Full Access is on and type with Murmur, using the globe key to switch keyboards."
             )
 
             if let keyboardChecklist {
@@ -429,12 +347,14 @@ struct OnboardingView: View {
 
             VStack(alignment: .leading, spacing: 12) {
                 completedRow("Microphone allowed", isSatisfied: progress.microphoneAllowed)
-                completedRow("Offline speech model ready", isSatisfied: progress.modelReady)
+                completedRow(transcription.selection.label, isSatisfied: progress.modelSelected)
                 completedRow("Murmur keyboard added and tested", isSatisfied: progress.keyboardVerified)
                 completedRow("Full Access confirmed", isSatisfied: progress.fullAccessVerified)
             }
             .padding(16)
             .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+            if transcription.modelState != .loaded { ModelStatusView(service: transcription) }
 
             Text("Tap Continue to open Murmur. You can change keyboard settings at any time in iOS Settings.")
                 .foregroundStyle(.secondary)
@@ -482,7 +402,11 @@ struct OnboardingView: View {
     private func testField(placeholder: String) -> some View {
         TextField(placeholder, text: $keyboardTestText, axis: .vertical)
             .focused($testFieldFocused)
-            .textFieldStyle(.roundedBorder)
+            .textFieldStyle(.plain)
+            .foregroundStyle(Color.primary)
+            .padding(12)
+            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.secondary.opacity(0.4)))
             .lineLimit(2...4)
             .accessibilityLabel("Keyboard test field")
             .accessibilityHint("Switch to the Murmur keyboard and type one letter.")
@@ -546,22 +470,12 @@ struct OnboardingView: View {
         handleStepChange(progress.currentStep)
         refreshSetupStatus()
         startObservingSetupIfNeeded()
-        refreshModelIfCached()
-    }
-
-    private func refreshModelIfCached() {
-        guard transcription.modelState == .unloaded, !isRequestingPermission,
-              transcription.cachedModelBytes > 0 else { return }
-        onboardingTask = Task {
-            await transcription.loadModel()
-            refreshSetupStatus()
-        }
     }
 
     private func refreshSetupStatus() {
         recorder.checkPermission()
         progress.microphoneAllowed = recorder.hasPermission
-        progress.modelReady = transcription.modelState == .loaded
+        progress.modelSelected = chosenModel != nil
 
         guard let attemptID, let attemptStartedAt else { return }
         let report = SharedDefaults.keyboardSetupReport()
@@ -598,8 +512,11 @@ struct OnboardingView: View {
 
     private func handleStepChange(_ step: OnboardingProgress.Step) {
         endKeyboardTest()
-        if step == .model { refreshModelIfCached() }
-        guard scenePhase == .active, step == .keyboard || step == .fullAccess else { return }
+        if step == .model {
+            chosenModel = chosenModel ?? transcription.selection
+            refreshSetupStatus()
+        }
+        guard scenePhase == .active, step == .keyboard else { return }
         progress.resetKeyboardTest()
         let start = Date()
         attemptStartedAt = start
@@ -619,13 +536,6 @@ struct OnboardingView: View {
 
     // MARK: - Actions
 
-    private func prepareModel() {
-        onboardingTask = Task {
-            await transcription.loadModel()
-            refreshSetupStatus()
-        }
-    }
-
     private func openSettings() {
         guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
         openURL(url) { accepted in
@@ -636,6 +546,7 @@ struct OnboardingView: View {
     private func goForward() {
         refreshSetupStatus()
         guard progress.canContinue else { return }
+        if progress.currentStep == .model, let chosenModel { transcription.installAndPublish(chosenModel) }
 
         switch progress.currentStep {
         case .ready:

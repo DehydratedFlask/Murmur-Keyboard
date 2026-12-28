@@ -1,20 +1,54 @@
 import Foundation
 @preconcurrency import WhisperKit
 import FluidAudio
+import MoonshineVoice
 
 actor NativeModelRuntime: ModelRuntimeBackend {
     private var whisperKit: WhisperKit?
+    private var moonshine: MoonshineVoice.Transcriber?
+    private var senseVoice: SenseVoiceModels?
     private var parakeet: AsrManager?
 
     func load(_ selection: ModelSelection, progress: @escaping @Sendable (ModelRuntimeProgress) -> Void) async throws {
         // The scheduler has already unloaded the previous engine; this check also
         // makes accidental backend misuse fail without overlapping engines.
-        guard whisperKit == nil, parakeet == nil else {
+        guard whisperKit == nil, parakeet == nil, moonshine == nil, senseVoice == nil else {
             throw TranscriptionError.transcriptionFailed("A model operation is already active.")
         }
         try Task.checkCancellation()
         progress(.init(stage: .checkingCache))
         switch selection.engine {
+        case .moonshineTiny, .moonshineSmall, .moonshineMedium:
+            let arch: ModelArch = switch selection.engine {
+            case .moonshineTiny: .tinyStreaming
+            case .moonshineMedium: .mediumStreaming
+            default: .smallStreaming
+            }
+            let folder = Self.moonshineRoot.appending(path: selection.engine.rawValue)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            progress(.init(stage: .downloading))
+            _ = try await AssetDownloader().ensureModelPresent(
+                root: folder, spec: .stt(language: "en", modelArch: arch)
+            ) { update in
+                let fraction = update.bytesTotal > 0 ? Double(update.bytesDownloaded) / Double(update.bytesTotal) : 0
+                progress(.init(stage: .downloading, fraction: (Double(update.fileIndex - 1) + fraction) / Double(max(1, update.totalFiles))))
+            }
+            try Task.checkCancellation()
+            progress(.init(stage: .loading))
+            moonshine = try MoonshineVoice.Transcriber(modelPath: folder.path, modelArch: arch)
+        case .senseVoice:
+            #if targetEnvironment(simulator)
+            let precision = SenseVoiceEncoderPrecision.fp32
+            #else
+            let precision = SenseVoiceEncoderPrecision.fp16
+            #endif
+            progress(.init(stage: .downloading))
+            senseVoice = try await SenseVoiceModels.downloadAndLoad(precision: precision) { update in
+                switch update.phase {
+                case .listing, .downloading: progress(.init(stage: .downloading, fraction: update.fractionCompleted))
+                case .compiling: progress(.init(stage: .compiling))
+                }
+            }
         case .whisper:
             let root = Self.whisperCacheRoot
             let folder: URL
@@ -97,10 +131,30 @@ actor NativeModelRuntime: ModelRuntimeBackend {
         whisperKit = nil
         if let manager = parakeet { await manager.cleanup() }
         parakeet = nil
+        moonshine = nil
+        senseVoice = nil
     }
 
     func transcribe(audioURL: URL, languageCode: String?, prompt: String?) async throws -> String {
         try Task.checkCancellation()
+        if let moonshine {
+            let samples = try AudioConverter(sampleRate: 16_000).resampleAudioFile(audioURL)
+            let transcript = try moonshine.transcribeWithoutStreaming(audioData: samples)
+            return transcript.lines.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let senseVoice {
+            let manager = SenseVoiceManager(models: senseVoice, language: ModelSelection.senseVoiceLanguage(languageCode))
+            // SenseVoice has a bounded encoder window. Never discard a long recording's tail.
+            let samples = try AudioConverter(sampleRate: 16_000).resampleAudioFile(audioURL)
+            let window = 90 * SenseVoiceConfig.sampleRate
+            var parts = [String]()
+            for start in stride(from: 0, to: samples.count, by: window) {
+                try Task.checkCancellation()
+                let chunk = Array(samples[start..<min(samples.count, start + window)])
+                parts.append(try await manager.transcribe(audio: chunk))
+            }
+            return parts.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
         if let manager = parakeet {
             var decoderState = try TdtDecoderState()
             let language = languageCode.flatMap { Language(rawValue: $0) }
@@ -154,7 +208,8 @@ actor NativeModelRuntime: ModelRuntimeBackend {
     func cachedBytes() async -> Int64 { measureCachedBytes() }
 
     private func measureCachedBytes() -> Int64 {
-        let directories = [Self.whisperCacheRoot, AsrModels.defaultCacheDirectory(for: .v3)]
+        let directories = [Self.whisperCacheRoot, Self.moonshineRoot, AsrModels.defaultCacheDirectory(for: .v3),
+                           URL.applicationSupportDirectory.appending(path: "FluidAudio/Models").appending(path: Repo.senseVoiceSmall.folderName)]
             + WhisperModel.allCases.compactMap { Self.cachedWhisperFolder(for: $0) }
         var seen = Set<String>()
         var total: Int64 = 0
@@ -169,6 +224,8 @@ actor NativeModelRuntime: ModelRuntimeBackend {
         }
         return total
     }
+
+    private static var moonshineRoot: URL { URL.applicationSupportDirectory.appending(path: "Murmur/Models/Moonshine") }
 
     private static var whisperCacheRoot: URL {
         URL.applicationSupportDirectory.appendingPathComponent("Murmur/Models/Whisper", isDirectory: true)
@@ -227,10 +284,10 @@ actor NativeModelRuntime: ModelRuntimeBackend {
 }
 
 extension TranscriptionEngine {
-    /// Use the same language mapping as the Parakeet decoder above.
     static func defaultEngine(for languageCode: String?) -> TranscriptionEngine {
-        guard let languageCode else { return .parakeet }
-        return Language(rawValue: languageCode) == nil ? .whisper : .parakeet
+        guard let languageCode, languageCode != "en" else { return .moonshineSmall }
+        if languageCode == "yue" { return .senseVoice }
+        return ModelSelection(engine: .parakeet, whisperModel: .tiny).languageCodes.contains(languageCode) ? .parakeet : .whisper
     }
 }
 
@@ -239,9 +296,10 @@ extension TranscriptionService {
     convenience init() {
         self.init(
             runtime: NativeModelRuntime(),
-            defaultEngine: .defaultEngine(for: MurmurPreferences.primaryLanguageCode)
+            defaultEngine: .defaultEngine(for: SharedDefaults.autoDetectLanguage ? nil : SharedDefaults.suite.stringArray(forKey: MurmurPreferences.selectedLanguagesKey)?.first)
         ) { ready, progress in
             SharedDefaults.setModelReady(ready, progressText: progress)
         }
+        DictationLanguage.publish(selection)
     }
 }
