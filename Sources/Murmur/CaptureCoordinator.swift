@@ -256,7 +256,7 @@ final class CaptureCoordinator: ObservableObject {
             return
         }
         let languageCode = MurmurPreferences.primaryLanguageCode
-        transcriptionService.beginCapture(defaultEngine: .defaultEngine(for: languageCode))
+        transcriptionService.beginCapture()
         holdsCaptureLease = true
         prepareModel()
 

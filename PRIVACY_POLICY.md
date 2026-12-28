@@ -5,8 +5,9 @@
 ## Overview
 
 Murmur is a voice-to-text iPhone app with a custom keyboard extension. By
-default, Murmur transcribes speech on-device using Parakeet through FluidAudio.
-You can also choose Whisper through WhisperKit. An optional cloud dictation mode is available only when
+default, Murmur transcribes speech on-device using Moonshine V2 Small.
+Other local options include Moonshine V2 Tiny and Medium, Whisper through
+WhisperKit, and SenseVoice Small or Parakeet through FluidAudio. An optional cloud dictation mode is available only when
 you enable it and configure a supported provider.
 
 ## Data Collection
@@ -17,7 +18,7 @@ transcriptions for advertising or tracking.** Specifically:
 - **No accounts.** Murmur does not require sign-up, login, or account creation.
 - **No analytics or tracking.** Murmur does not use analytics SDKs, advertising SDKs, trackers, or third-party crash reporting services.
 - **On-device by default.** Unless you enable cloud dictation, your speech is
-  processed locally using Parakeet or Whisper.
+  processed locally using your selected model.
 - **No Murmur cloud storage.** Murmur has no server or remote database for your
   audio, transcriptions, history, or personal dictionary.
 - **Optional providers.** When cloud dictation is enabled, Murmur sends the
@@ -61,9 +62,9 @@ History follows your retention setting independently of the 15-minute handoff. E
 ## Model Download
 
 Murmur downloads the selected speech model during setup or when you choose
-a model that is not yet on your device. Parakeet uses FluidAudio for model
-downloads and Whisper uses WhisperKit. These downloads may use Apple or
-Hugging Face infrastructure over HTTPS. Once the model is ready, on-device
+a model that is not yet on your device. Moonshine uses MoonshineVoice,
+Parakeet and SenseVoice use FluidAudio, and Whisper uses WhisperKit. These
+downloads may use Moonshine, Apple or Hugging Face infrastructure over HTTPS. Once the model is ready, on-device
 transcription works offline.
 
 ## Data Storage

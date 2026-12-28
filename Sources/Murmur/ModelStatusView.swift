@@ -12,7 +12,7 @@ struct ModelStatusView: View {
                     .foregroundStyle(service.modelState == .loaded ? Color.green : Color.accentColor)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(service.activeModelLabel ?? service.selectedEngine.displayName)
+                    Text(service.activeModelLabel ?? service.selection.label)
                         .font(.subheadline.weight(.semibold))
                     Text(statusText)
                         .font(.footnote)
@@ -49,6 +49,43 @@ struct ModelStatusView: View {
         case .loading: return service.loadingProgress.isEmpty ? "Preparing offline dictation…" : service.loadingProgress
         case .loaded: return "Ready for on-device recognition"
         case .error(let message): return message
+        }
+    }
+}
+
+struct ModelChoices: View {
+    let selection: ModelSelection
+    let select: (ModelSelection) -> Void
+
+    var body: some View {
+        ForEach(ModelSelection.choices, id: \.label) { choice in
+            Button {
+                select(choice)
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: selection == choice ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(selection == choice ? Color.accentColor : .secondary)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(choice.label).font(.body.weight(.medium))
+                        if choice.languageCodes.count > 5 {
+                            Text("\(choice.languageCodes.count) languages")
+                                .font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            HStack(spacing: 8) {
+                                ForEach(choice.languageCodes.compactMap(DictationLanguage.named)) { language in
+                                    Text("✓ \(language.flag)").accessibilityLabel(language.name)
+                                }
+                            }
+                            .font(.subheadline)
+                        }
+                    }
+                    Spacer()
+                }
+                .frame(minHeight: 48)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(selection == choice ? .isSelected : [])
         }
     }
 }

@@ -329,6 +329,7 @@ enum MurmurPreferences {
 
     /// The language code handed to Whisper, or nil when auto-detect should run.
     static var primaryLanguageCode: String? {
+        if SharedDefaults.languageNames.count == 1 { return SharedDefaults.languageNames.keys.first }
         if autoDetectLanguage { return nil }
         return selectedLanguageCodes.first
     }
@@ -506,7 +507,18 @@ struct DictationLanguage: Identifiable, Hashable, Sendable {
 
     var id: String { code }
 
-    static let all: [DictationLanguage] = [
+    static var available: [DictationLanguage] {
+        let names = SharedDefaults.languageNames
+        return names.keys.compactMap { named($0) }.sorted { $0.name < $1.name }
+    }
+
+    static func publish(_ model: ModelSelection) {
+        let languages = model.languageCodes.compactMap(named)
+        SharedDefaults.languageNames = Dictionary(uniqueKeysWithValues: languages.map { ($0.code, $0.name) })
+    }
+
+    private static let common: [DictationLanguage] = [
+        DictationLanguage(code: "yue", name: "Cantonese", flag: "🇭🇰"),
         DictationLanguage(code: "en", name: "English", flag: "🇺🇸"),
         DictationLanguage(code: "es", name: "Spanish", flag: "🇪🇸"),
         DictationLanguage(code: "fr", name: "French", flag: "🇫🇷"),
@@ -546,7 +558,15 @@ struct DictationLanguage: Identifiable, Hashable, Sendable {
     ]
 
     static func named(_ code: String) -> DictationLanguage? {
-        all.first { $0.code == code }
+        if let language = common.first(where: { $0.code == code }) { return language }
+        let english = Locale(identifier: "en")
+        let language = Locale.Language(identifier: code == "jw" ? "jv" : code)
+        guard let name = english.localizedString(forLanguageCode: code == "jw" ? "jv" : code) else { return nil }
+        let region = language.region?.identifier ?? ""
+        let flag = region.count == 2 ? String(String.UnicodeScalarView(region.unicodeScalars.compactMap {
+            UnicodeScalar(127397 + $0.value)
+        })) : "🌐"
+        return DictationLanguage(code: code, name: name, flag: flag)
     }
 }
 

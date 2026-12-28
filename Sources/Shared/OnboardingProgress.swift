@@ -92,13 +92,12 @@ struct OnboardingProgress: Equatable, Sendable {
         case microphone
         case model
         case keyboard
-        case fullAccess
         case ready
     }
 
     var currentStep: Step = .welcome
     var microphoneAllowed = false
-    var modelReady = false
+    var modelSelected = false
     /// A fresh, same-attempt report must prove the keyboard typed into the
     /// test field. Stale flags and a bare extension load do not count.
     var keyboardVerified = false
@@ -112,7 +111,7 @@ struct OnboardingProgress: Equatable, Sendable {
     var requirements: [Requirement] {
         [
             Requirement(kind: .microphone, isSatisfied: microphoneAllowed),
-            Requirement(kind: .model, isSatisfied: modelReady),
+            Requirement(kind: .model, isSatisfied: modelSelected),
             Requirement(kind: .keyboard, isSatisfied: keyboardVerified),
             Requirement(kind: .fullAccess, isSatisfied: fullAccessVerified),
         ]
@@ -130,22 +129,15 @@ struct OnboardingProgress: Equatable, Sendable {
         let isSatisfied: Bool
     }
 
-    /// A page's proof cannot satisfy the next test. The Ready summary has
-    /// no input field of its own and keeps both completed results.
+    /// A single fresh edit from Murmur proves both requirements.
     mutating func applyKeyboardVerification(_ verification: OnboardingKeyboardVerification) {
-        switch currentStep {
-        case .keyboard:
-            keyboardVerified = verification.fullAccessVerified
-            fullAccessVerified = false
-        case .fullAccess:
-            fullAccessVerified = verification.fullAccessVerified
-        default:
-            break
-        }
+        guard currentStep == .keyboard else { return }
+        keyboardVerified = verification.keyboardVerified
+        fullAccessVerified = verification.fullAccessVerified
     }
 
     mutating func resetKeyboardTest() {
-        if currentStep == .keyboard { keyboardVerified = false }
+        keyboardVerified = false
         fullAccessVerified = false
     }
 
@@ -156,10 +148,8 @@ struct OnboardingProgress: Equatable, Sendable {
         case .microphone:
             return microphoneAllowed
         case .model:
-            return modelReady
+            return modelSelected
         case .keyboard:
-            return keyboardVerified
-        case .fullAccess:
             return keyboardVerified && fullAccessVerified
         case .ready:
             return allRequirementsMet
@@ -178,14 +168,9 @@ struct OnboardingProgress: Equatable, Sendable {
         case .microphone:
             return "Allow microphone access to continue."
         case .model:
-            return "Wait for the speech model to finish preparing."
+            return "Choose a speech model to continue."
         case .keyboard:
             return "Enable Full Access, then type a letter with Murmur."
-        case .fullAccess:
-            if !keyboardVerified {
-                return "Switch to the Murmur keyboard and type one letter in the test field first."
-            }
-            return "Type one more letter with Murmur to confirm Full Access."
         }
     }
 
@@ -198,7 +183,7 @@ struct OnboardingProgress: Equatable, Sendable {
             return false
         }
         currentStep = next
-        if next == .keyboard || next == .fullAccess { resetKeyboardTest() }
+        if next == .keyboard { resetKeyboardTest() }
         return true
     }
 
@@ -207,7 +192,7 @@ struct OnboardingProgress: Equatable, Sendable {
             return false
         }
         currentStep = previous
-        if previous == .keyboard || previous == .fullAccess { resetKeyboardTest() }
+        if previous == .keyboard { resetKeyboardTest() }
         return true
     }
 }

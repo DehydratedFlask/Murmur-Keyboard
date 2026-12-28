@@ -242,11 +242,13 @@ struct KeyboardView: View {
             }
             .disabled(!viewModel.hasFullAccess)
             Menu("Dictation language") {
-                Button {
-                    viewModel.setDictationLanguage("auto")
-                } label: {
-                    if viewModel.dictationLanguage == "auto" { Label("Automatic", systemImage: "checkmark") }
-                    else { Text("Automatic") }
+                if SharedDefaults.languageNames.count > 1 {
+                    Button {
+                        viewModel.setDictationLanguage("auto")
+                    } label: {
+                        if viewModel.dictationLanguage == "auto" { Label("Automatic", systemImage: "checkmark") }
+                        else { Text("Automatic") }
+                    }
                 }
                 ForEach(SharedDefaults.languageNames.keys.sorted(), id: \.self) { code in
                     Button {

@@ -22,6 +22,7 @@ final class TranscriptionService: ObservableObject {
     }
 
     private let runtime: any ModelRuntimeBackend
+    private let publishSelection: @MainActor (ModelSelection) -> Void
     private let readinessChanged: @MainActor (Bool, String?) -> Void
     private var policy: ModelSchedulingPolicy<ModelSelection>
     private var activeSelection: ModelSelection?
@@ -34,24 +35,36 @@ final class TranscriptionService: ObservableObject {
 
     init(
         runtime: any ModelRuntimeBackend,
-        defaultEngine: TranscriptionEngine = .parakeet,
+        defaultEngine: TranscriptionEngine = .moonshineSmall,
+        publishSelection: @escaping @MainActor (ModelSelection) -> Void = { _ in },
         readinessChanged: @escaping @MainActor (Bool, String?) -> Void = { _, _ in }
     ) {
         self.runtime = runtime
+        self.publishSelection = publishSelection
         self.readinessChanged = readinessChanged
         let engine = TranscriptionEngine.persisted ?? defaultEngine
         let model = WhisperModel.persisted ?? .tiny
         selectedEngine = engine
         selectedModel = model
         policy = ModelSchedulingPolicy(selection: ModelSelection(engine: engine, whisperModel: model))
+        publishSelection(selection)
         Task { [weak self, runtime] in
             let bytes = await runtime.cachedBytes()
             self?.cachedModelBytes = bytes
         }
     }
 
-    private var selection: ModelSelection {
+    var selection: ModelSelection {
         ModelSelection(engine: selectedEngine, whisperModel: selectedModel)
+    }
+
+    func install(_ model: ModelSelection) {
+        setEngine(model.engine)
+        if model.engine == .whisper { selectedModel = model.whisperModel }
+        // The service owns this task, so leaving setup never cancels the download.
+        wantsModelLoaded = true
+        failedSelection = nil
+        startLoadingIfNeeded()
     }
 
     func setEngine(_ engine: TranscriptionEngine) {
@@ -63,6 +76,7 @@ final class TranscriptionService: ObservableObject {
 
     private func selectionChanged() {
         policy.select(selection)
+        publishSelection(selection)
         wantsModelLoaded = true
         // During capture the old choice stays pinned through final recognition.
         // endCapture applies the latest choice, coalescing intermediate changes.
@@ -72,7 +86,7 @@ final class TranscriptionService: ObservableObject {
     /// Pin selection before starting capture. Keep the lease until final
     /// processing/cancellation has finished; nested recognition leases are safe.
     func beginCapture(defaultEngine: TranscriptionEngine? = nil) {
-        // A keyboard language change or a saved draft can require a different
+        // A saved draft can require a different
         // model. Never override a user choice or switch during a nested lease.
         if policy.captureCount == 0, let defaultEngine, selectedEngine != defaultEngine,
            TranscriptionEngine.persisted == nil {
@@ -265,7 +279,7 @@ final class TranscriptionService: ObservableObject {
             isTranscribing = false
             policy.release()
         }
-        let result = try await runtime.transcribe(audioURL: audioURL, languageCode: languageCode, prompt: recognitionPrompt)
+        let result = try await runtime.transcribe(audioURL: audioURL, languageCode: policy.effectiveSelection.supportedLanguage(languageCode), prompt: recognitionPrompt)
         try Task.checkCancellation()
         return result
     }
@@ -284,7 +298,7 @@ final class TranscriptionService: ObservableObject {
             policy.release()
             endCapture()
         }
-        let result = try await runtime.transcribe(audioURL: audioURL, languageCode: languageCode, prompt: recognitionPrompt)
+        let result = try await runtime.transcribe(audioURL: audioURL, languageCode: policy.effectiveSelection.supportedLanguage(languageCode), prompt: recognitionPrompt)
         try Task.checkCancellation()
         return result
     }
@@ -329,6 +343,7 @@ enum ModelLoadState: Equatable {
 enum WhisperModel: String, CaseIterable, Identifiable, Sendable {
     case tiny
     case base
+    case small
 
     private static let storageKey = "selectedWhisperModel"
 
@@ -347,22 +362,7 @@ enum WhisperModel: String, CaseIterable, Identifiable, Sendable {
 
     var id: String { rawValue }
 
-    var displayName: String {
-        switch self {
-        case .tiny: return "Tiny (fastest)"
-        case .base: return "Base (better accuracy)"
-        }
-    }
-
-    /// The model identifier that WhisperKit uses internally.
-    /// WhisperKit resolves short names like "tiny" or "base" to the appropriate
-    /// architecture-specific variant (e.g. "openai_whisper-tiny") during download.
-    var whisperKitName: String {
-        switch self {
-        case .tiny: return "openai_whisper-tiny"
-        case .base: return "openai_whisper-base"
-        }
-    }
+    var whisperKitName: String { "openai_whisper-\(rawValue)" }
 }
 
 enum TranscriptionError: LocalizedError {
@@ -385,6 +385,8 @@ enum TranscriptionError: LocalizedError {
 
 /// The on-device recognition engines Murmur supports.
 enum TranscriptionEngine: String, CaseIterable, Identifiable, Sendable {
+    case moonshineTiny, moonshineSmall, moonshineMedium
+    case senseVoice
     case whisper
     case parakeet
 
@@ -395,15 +397,12 @@ enum TranscriptionEngine: String, CaseIterable, Identifiable, Sendable {
 
     var displayName: String {
         switch self {
+        case .moonshineTiny: return "Moonshine V2 Tiny"
+        case .moonshineSmall: return "Moonshine V2 Small"
+        case .moonshineMedium: return "Moonshine V2 Medium"
+        case .senseVoice: return "SenseVoice Small"
         case .whisper: return "Whisper"
         case .parakeet: return "Parakeet"
-        }
-    }
-
-    var detail: String {
-        switch self {
-        case .whisper: return "WhisperKit · smallest download"
-        case .parakeet: return "NVIDIA Parakeet · Neural Engine · larger download"
         }
     }
 

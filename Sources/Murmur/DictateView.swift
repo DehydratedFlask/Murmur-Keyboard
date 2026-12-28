@@ -3,6 +3,7 @@ import SwiftUI
 /// Focused capture surface; the coordinator owns work independently of navigation.
 struct DictateView: View {
     @ObservedObject var capture: CaptureCoordinator
+    @EnvironmentObject private var transcription: TranscriptionService
     let showHistory: () -> Void
     let showSettings: () -> Void
     @AppStorage("formattingSurface", store: SharedDefaults.suite) private var formatting = DictationSurface.automatic.rawValue
@@ -93,6 +94,10 @@ struct DictateView: View {
         .background(Color(.systemGroupedBackground))
         .murmurTabBarClearance()
         .onAppear { selectedLanguageCode = SharedDefaults.selectedLanguages.first ?? "en" }
+        .onChange(of: transcription.selectedEngine) { selectedLanguageCode = SharedDefaults.selectedLanguages.first ?? "en" }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+            selectedLanguageCode = SharedDefaults.selectedLanguages.first ?? "en"
+        }
     }
 
     private var captureOptions: some View {
@@ -104,8 +109,10 @@ struct DictateView: View {
             .pickerStyle(.segmented)
             HStack {
                 Menu {
-                    Button("Detect automatically") { automaticLanguage = true }
-                    ForEach(DictationLanguage.all) { language in
+                    if SharedDefaults.languageNames.count > 1 {
+                        Button("Detect automatically") { automaticLanguage = true }
+                    }
+                    ForEach(DictationLanguage.available) { language in
                         Button(language.name) {
                             SharedDefaults.selectedLanguages = [language.code]
                             selectedLanguageCode = language.code
@@ -129,7 +136,7 @@ struct DictateView: View {
     }
 
     private var languageTitle: String {
-        if automaticLanguage { return "Auto language" }
+        if automaticLanguage && SharedDefaults.languageNames.count > 1 { return "Auto language" }
         return DictationLanguage.named(selectedLanguageCode)?.name ?? "English"
     }
 }

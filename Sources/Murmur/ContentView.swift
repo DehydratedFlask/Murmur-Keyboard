@@ -739,7 +739,7 @@ struct SettingsView: View {
     }
 
     private var languageSummary: String {
-        if autoDetectLanguage { return "Auto detect" }
+        if autoDetectLanguage && SharedDefaults.languageNames.count > 1 { return "Auto detect" }
         let names = selectedLanguageCodes.compactMap { DictationLanguage.named($0)?.name }
         if names.isEmpty { return "English" }
         return names.count == 1 ? names[0] : "\(names[0]) +\(names.count - 1)"
@@ -840,7 +840,7 @@ struct SettingsView: View {
                     ModelSettingsView(transcriptionService: transcriptionService)
                 } label: {
                     settingsRow(icon: "cpu", color: .indigo, title: "On-device models",
-                                value: transcriptionService.selectedEngine.displayName)
+                                value: transcriptionService.selection.label)
                 }
                 NavigationLink {
                     CloudSettingsView()
@@ -957,6 +957,7 @@ struct SettingsView: View {
         .tint(murmurAccent)
         .murmurTabBarClearance()
         .onAppear { selectedLanguageCodes = MurmurPreferences.selectedLanguageCodes }
+        .onChange(of: transcriptionService.selectedEngine) { selectedLanguageCodes = MurmurPreferences.selectedLanguageCodes }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             selectedLanguageCodes = MurmurPreferences.selectedLanguageCodes
         }
@@ -967,45 +968,11 @@ private struct ModelSettingsView: View {
     @EnvironmentObject private var capture: CaptureCoordinator
     @ObservedObject var transcriptionService: TranscriptionService
 
-    private var footerTextForEngine: String {
-        switch transcriptionService.selectedEngine {
-        case .whisper:
-            return "Tiny is fastest. Base improves accuracy and uses more memory. Murmur uses this model if cloud dictation fails."
-        case .parakeet:
-            return "Parakeet uses more storage and skips vocabulary hints during recognition. Spelling corrections still apply during formatting."
-        }
-    }
-
     var body: some View {
         List {
             Section {
-                Picker(selection: Binding(
-                    get: { transcriptionService.selectedEngine },
-                    set: { transcriptionService.setEngine($0) }
-                )) {
-                    ForEach(TranscriptionEngine.allCases) { engine in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(engine.displayName)
-                            Text(engine.detail)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        .tag(engine)
-                    }
-                } label: {
-                    Text("Recognition engine")
-                }
-                .pickerStyle(.menu)
-
-                if transcriptionService.selectedEngine == .whisper {
-                    Picker(selection: $transcriptionService.selectedModel) {
-                        ForEach(WhisperModel.allCases) { model in
-                            Text(model.displayName).tag(model)
-                        }
-                    } label: {
-                        Text("Whisper model")
-                    }
-                    .pickerStyle(.menu)
+                ModelChoices(selection: transcriptionService.selection) { choice in
+                    transcriptionService.install(choice)
                 }
 
                 if transcriptionService.isModelSwitchDeferred {
@@ -1013,7 +980,7 @@ private struct ModelSettingsView: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             } footer: {
-                Text(footerTextForEngine)
+                Text("Choose a model to download for offline dictation. Whisper also uses your vocabulary hints during recognition.")
             }
 
             Section("Model status") {
@@ -1730,22 +1697,25 @@ private struct SnippetsView: View {
 // MARK: - Language
 
 private struct LanguageView: View {
+    @EnvironmentObject private var transcription: TranscriptionService
     @AppStorage("dictationAutoDetectLanguage", store: SharedDefaults.suite) private var autoDetect = true
     @State private var selected: [String] = MurmurPreferences.selectedLanguageCodes
     @State private var search = ""
 
     private var filtered: [DictationLanguage] {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return DictationLanguage.all }
-        return DictationLanguage.all.filter { $0.name.localizedCaseInsensitiveContains(query) }
+        guard !query.isEmpty else { return DictationLanguage.available }
+        return DictationLanguage.available.filter { $0.name.localizedCaseInsensitiveContains(query) }
     }
 
     var body: some View {
         List {
-            Section {
-                Toggle("Auto-detect language", isOn: $autoDetect)
-            } footer: {
-                Text("Selecting specific languages increases transcription accuracy. Parakeet covers 25 European languages; Whisper covers the full list.")
+            if SharedDefaults.languageNames.count > 1 {
+                Section {
+                    Toggle("Auto-detect language", isOn: $autoDetect)
+                } footer: {
+                    Text("Only languages supported by your on-device model are shown.")
+                }
             }
 
             Section {
@@ -1770,9 +1740,9 @@ private struct LanguageView: View {
                     .buttonStyle(.plain)
                 }
             } header: {
-                Text("All Languages")
+                Text("Supported languages")
             } footer: {
-                if autoDetect {
+                if autoDetect && SharedDefaults.languageNames.count > 1 {
                     Text("Murmur picks the language automatically. Turn auto-detect off to prefer the languages selected here.")
                 }
             }
@@ -1786,9 +1756,7 @@ private struct LanguageView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             selected = MurmurPreferences.selectedLanguageCodes
         }
-        .onChange(of: selected) {
-            MurmurPreferences.selectedLanguageCodes = selected
-        }
+        .onChange(of: transcription.selectedEngine) { selected = MurmurPreferences.selectedLanguageCodes }
     }
 
     private func toggle(_ language: DictationLanguage) {
@@ -1799,6 +1767,7 @@ private struct LanguageView: View {
         } else {
             selected.append(language.code)
         }
+        MurmurPreferences.selectedLanguageCodes = selected
     }
 }
 

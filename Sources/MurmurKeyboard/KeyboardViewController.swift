@@ -151,8 +151,9 @@ class KeyboardViewController: UIInputViewController {
         reportSetupState()
         viewModel.showGlobeKey = needsInputModeSwitchKey
         startDarwinObservers()
-        processTextChange()
-        checkForPendingText()
+        // Let UIKit attach the returning host's proxy before validating the caret.
+        scheduleTextChange()
+        DispatchQueue.main.async { [weak self] in self?.checkForPendingText() }
         startPendingTextTimer()
     }
 
@@ -220,6 +221,10 @@ class KeyboardViewController: UIInputViewController {
             viewModel.invalidateTypingContext()
         }
         viewModel.observeTypingContext(snapshot)
+        if viewModel.activeSessionID != nil {
+            checkForPendingText()
+            if viewModel.activeSessionID == nil { return }
+        }
         refreshTraitsIfStale(context: context)
         viewModel.refreshReturnKeyState(context: context)
         viewModel.autoCapitalize(context: context)
@@ -439,7 +444,7 @@ final class KeyboardViewModel: ObservableObject {
         keyHapticsEnabled = SharedDefaults.isKeyHapticsEnabled()
         let style = SharedDefaults.formattingStyle
         if formattingStyle != style { formattingStyle = style }
-        let language = SharedDefaults.autoDetectLanguage ? "auto" : (SharedDefaults.selectedLanguages.first ?? "en")
+        let language = SharedDefaults.languageNames.count > 1 && SharedDefaults.autoDetectLanguage ? "auto" : (SharedDefaults.selectedLanguages.first ?? "en")
         if dictationLanguage != language { dictationLanguage = language }
         let newModelWarm = SharedDefaults.isModelReady()
         if isModelWarm != newModelWarm {
@@ -1299,10 +1304,10 @@ final class KeyboardViewModel: ObservableObject {
     func insertPendingDictationIfAvailable(confirmed: Bool = false) -> Bool {
         guard hasFullAccess, let activeSessionID, !showsHistory else { return false }
         if !confirmed {
-            guard destination != nil else { return false }
-            let current = dictationLocation(contextSnapshot())
-            guard SharedDefaults.dictationDestination(for: activeSessionID) != nil,
-                  destination?.allowsAutomaticInsertion(
+            guard let stored = SharedDefaults.dictationDestination(for: activeSessionID) else { return false }
+            if destination == nil { destination = stored }
+            guard let current = dictationLocation(contextSnapshot()) else { return false }
+            guard destination?.allowsAutomaticInsertion(
                       session: activeSessionID, current: current, review: SharedDefaults.reviewBeforeInsertion
                   ) == true else {
                 invalidateDestination()
@@ -1471,6 +1476,7 @@ final class KeyboardViewModel: ObservableObject {
 
     func setDictationLanguage(_ code: String) {
         guard hasFullAccess, dictationPhase == .idle || dictationPhase == .failed else { return }
+        guard code == "auto" ? SharedDefaults.languageNames.count > 1 : SharedDefaults.languageNames[code] != nil else { return }
         SharedDefaults.autoDetectLanguage = code == "auto"
         if code != "auto" {
             var languages = SharedDefaults.selectedLanguages.filter { $0 != code }
