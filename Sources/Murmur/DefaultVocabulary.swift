@@ -298,6 +298,17 @@ struct DefaultVocabulary: Sendable {
         var result = text
         for form in forms {
             let casual = form.casual.lowercased()
+            if let mine = user.spelling(for: Self.compact(casual)), !user.claimsAlias(Self.compact(casual)),
+               user.spelling(for: Self.compact(form.formal)) == nil, surface != .verbatim {
+                // A user entry keeps its casual spelling even when the formatter expands it.
+                let spoken = Self.count(casual, in: source)
+                let kept = Self.count(casual, in: result)
+                if spoken > kept, Self.count(form.formal, in: source) == 0,
+                   Self.count(form.formal, in: result) >= spoken - kept {
+                    result = Self.replaceWord(form.formal, with: mine, in: result, limit: spoken - kept)
+                }
+                continue
+            }
             if user.claimsAlias(Self.compact(casual)) || user.spelling(for: Self.compact(casual)) != nil
                 || user.spelling(for: Self.compact(form.formal)) != nil { continue }
             switch surface {
