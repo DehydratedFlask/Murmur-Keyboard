@@ -967,6 +967,12 @@ struct SettingsView: View {
 private struct ModelSettingsView: View {
     @EnvironmentObject private var capture: CaptureCoordinator
     @ObservedObject var transcriptionService: TranscriptionService
+    @State private var modelToDelete: DownloadedModel?
+    @State private var deletionError: String?
+
+    private var isModelBusy: Bool {
+        transcriptionService.modelState == .loading || transcriptionService.isTranscribing || capture.recorder.isRecording || capture.captureStartPending || capture.isProcessing
+    }
 
     var body: some View {
         List {
@@ -983,6 +989,8 @@ private struct ModelSettingsView: View {
                 Text("Choose a model to download for offline dictation. Whisper also uses your vocabulary hints during recognition.")
             }
 
+            DownloadedModelsSection(service: transcriptionService, isBusy: isModelBusy) { modelToDelete = $0 }
+
             Section("Model status") {
                 ModelStatusView(service: transcriptionService)
                 Button("Reload Model") {
@@ -991,12 +999,39 @@ private struct ModelSettingsView: View {
                         await transcriptionService.loadModel()
                     }
                 }
-                .disabled(transcriptionService.modelState == .loading || transcriptionService.isTranscribing || capture.recorder.isRecording || capture.captureStartPending || capture.isProcessing)
+                .disabled(isModelBusy)
             }
         }
         .navigationTitle("On-device models")
         .navigationBarTitleDisplayMode(.inline)
         .murmurTabBarClearance()
+        .task { await transcriptionService.refreshStorage() }
+        .alert(
+            "Delete \(modelToDelete?.selection.label ?? "model")?",
+            isPresented: Binding(get: { modelToDelete != nil }, set: { if !$0 { modelToDelete = nil } }),
+            presenting: modelToDelete
+        ) { model in
+            Button("Delete", role: .destructive) {
+                Task {
+                    do { try await transcriptionService.deleteDownloadedModel(model.selection) }
+                    catch { deletionError = error.localizedDescription }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { model in
+            Text("This frees \(ByteCountFormatter.string(fromByteCount: model.bytes, countStyle: .file)) on this iPhone. You can download \(model.selection.label) again by selecting it.")
+        }
+        .background {
+            Color.clear.alert(
+                "Couldn’t delete model",
+                isPresented: Binding(get: { deletionError != nil }, set: { if !$0 { deletionError = nil } }),
+                presenting: deletionError
+            ) { _ in
+                Button("OK", role: .cancel) {}
+            } message: { message in
+                Text(message)
+            }
+        }
     }
 }
 

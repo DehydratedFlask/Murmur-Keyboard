@@ -8,6 +8,7 @@ actor NativeModelRuntime: ModelRuntimeBackend {
     private var moonshine: MoonshineVoice.Transcriber?
     private var senseVoice: SenseVoiceModels?
     private var parakeet: AsrManager?
+    private var loadedSelection: ModelSelection?
 
     func load(_ selection: ModelSelection, progress: @escaping @Sendable (ModelRuntimeProgress) -> Void) async throws {
         // The scheduler has already unloaded the previous engine; this check also
@@ -122,6 +123,7 @@ actor NativeModelRuntime: ModelRuntimeBackend {
             }
             parakeet = manager
         }
+        loadedSelection = selection
     }
 
     func unload() async {
@@ -133,6 +135,7 @@ actor NativeModelRuntime: ModelRuntimeBackend {
         parakeet = nil
         moonshine = nil
         senseVoice = nil
+        loadedSelection = nil
     }
 
     func transcribe(audioURL: URL, languageCode: String?, prompt: String?) async throws -> String {
@@ -205,24 +208,27 @@ actor NativeModelRuntime: ModelRuntimeBackend {
         return fullText
     }
 
-    func cachedBytes() async -> Int64 { measureCachedBytes() }
+    func cachedBytes() async -> Int64 { Self.storage.snapshot().totalBytes }
 
-    private func measureCachedBytes() -> Int64 {
-        let directories = [Self.whisperCacheRoot, Self.moonshineRoot, AsrModels.defaultCacheDirectory(for: .v3),
-                           URL.applicationSupportDirectory.appending(path: "FluidAudio/Models").appending(path: Repo.senseVoiceSmall.folderName)]
-            + WhisperModel.allCases.compactMap { Self.cachedWhisperFolder(for: $0) }
-        var seen = Set<String>()
-        var total: Int64 = 0
-        for directory in directories {
-            guard let enumerator = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey]) else { continue }
-            for case let url as URL in enumerator {
-                guard seen.insert(url.standardizedFileURL.path).inserted,
-                      let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
-                      values.isRegularFile == true else { continue }
-                total += Int64(values.fileSize ?? 0)
+    func storage() async -> ModelStorageSnapshot { Self.storage.snapshot() }
+
+    func deleteModel(_ selection: ModelSelection) async throws {
+        guard loadedSelection != selection else { throw ModelDeletionError.inUse(selection.label) }
+        try Self.storage.delete(selection)
+    }
+
+    private static var storage: ModelStorage {
+        ModelStorage(
+            moonshineRoot: moonshineRoot,
+            whisperCacheRoot: whisperCacheRoot,
+            legacyWhisperRoots: [URL.documentsDirectory, URL.cachesDirectory],
+            parakeetFolder: AsrModels.defaultCacheDirectory(for: .v3),
+            senseVoiceFolder: MLModelConfigurationUtils.defaultModelsDirectory(for: .senseVoiceSmall),
+            defaults: .standard,
+            compiledCacheRoot: Bundle.main.bundleIdentifier.map {
+                URL.cachesDirectory.appending(path: $0).appending(path: "com.apple.e5rt.e5bundlecache")
             }
-        }
-        return total
+        )
     }
 
     private static var moonshineRoot: URL { URL.applicationSupportDirectory.appending(path: "Murmur/Models/Moonshine") }
@@ -231,7 +237,7 @@ actor NativeModelRuntime: ModelRuntimeBackend {
         URL.applicationSupportDirectory.appendingPathComponent("Murmur/Models/Whisper", isDirectory: true)
     }
 
-    private static func folderKey(_ model: WhisperModel) -> String { "whisperModelFolder.\(model.rawValue)" }
+    private static func folderKey(_ model: WhisperModel) -> String { ModelStorage.whisperFolderKey(model) }
 
     private static var cacheSearchRoots: [URL] {
         // The document root includes WhisperKit's previous default Hub cache.
