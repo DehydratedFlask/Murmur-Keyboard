@@ -71,7 +71,9 @@ enum SyncedPreferences {
             }),
             make("personalDictionary", read: {
                 PersonalDictionary.storedEntries(in: standard)
-            }, isValid: { (entries: [PersonalDictionaryEntry]) in entries.count <= 250 }, write: {
+            }, isValid: { (entries: [PersonalDictionaryEntry]) in
+                PersonalDictionary.visibleEntries(entries).count <= 250 && entries.count <= 500
+            }, write: {
                 PersonalDictionary.saveSynced($0, in: standard)
             }),
             make("snippets", read: {

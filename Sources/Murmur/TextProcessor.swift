@@ -116,16 +116,7 @@ enum PersonalDictionary {
     }
 
     static func entries(in defaults: UserDefaults) -> [PersonalDictionaryEntry] {
-        if let data = defaults.data(forKey: storageKey),
-           let stored = try? JSONDecoder().decode(StoredDictionary.self, from: data) {
-            return normalized(stored.entries)
-        }
-
-        // Seamlessly adopt the early string-list format if it exists.
-        let legacy = defaults.stringArray(forKey: legacyStorageKey) ?? []
-        guard !legacy.isEmpty else { return [] }
-        let migrated = legacy.map { PersonalDictionaryEntry(phrase: $0) }
-        return save(migrated, in: defaults)
+        normalized(storedEntries(in: defaults))
     }
 
     static var enabledEntries: [PersonalDictionaryEntry] {
@@ -140,11 +131,20 @@ enum PersonalDictionary {
     static func save(_ proposedEntries: [PersonalDictionaryEntry], in defaults: UserDefaults = .standard) -> [PersonalDictionaryEntry] {
         let previousEntries = storedEntries(in: defaults)
         let previous = Dictionary(previousEntries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let visibleBefore = Set(normalized(previousEntries).map(\.id))
         var cleaned = normalized(proposedEntries).map { entry -> PersonalDictionaryEntry in
             var entry = entry
             guard let old = previous[entry.id] else {
                 if entry.updatedAt < entry.createdAt { entry.updatedAt = entry.createdAt }
                 return entry
+            }
+            // The editor shows this locale's folded view. Saving that view is
+            // not an edit, so keep aliases and the edit time another device stored.
+            if let shown = normalized([old]).first,
+               clean(entry.phrase) == shown.phrase,
+               entry.spokenAliases == shown.spokenAliases,
+               entry.isEnabled == shown.isEnabled {
+                return old
             }
             let changed = old.phrase != entry.phrase
                 || old.spokenAliases != entry.spokenAliases
@@ -158,24 +158,12 @@ enum PersonalDictionary {
             }
             return entry
         }
-        // A spelling this locale hides can still be distinct on another device.
-        // Keep it unless the user deleted the local entry it folds onto.
-        let proposedIDs = Set(cleaned.map(\.id))
-        let keptKeys = Set(cleaned.map { folded($0.phrase) })
-        let deletedKeys = Set(normalized(previousEntries).compactMap { entry -> String? in
-            proposedIDs.contains(entry.id) ? nil : folded(entry.phrase)
-        })
-        for old in previousEntries where !proposedIDs.contains(old.id) {
-            let key = folded(clean(old.phrase))
-            guard keptKeys.contains(key), !deletedKeys.contains(key), cleaned.count < maximumEntries else { continue }
+        // A spelling this locale hides stays until the user deletes that spelling.
+        let savedIDs = Set(cleaned.map(\.id))
+        for old in previousEntries where !savedIDs.contains(old.id) && !visibleBefore.contains(old.id) {
             cleaned.append(old)
         }
-        if let data = try? JSONEncoder().encode(
-            StoredDictionary(version: 1, entries: cleaned)
-        ) {
-            defaults.set(data, forKey: storageKey)
-            defaults.removeObject(forKey: legacyStorageKey)
-        }
+        persist(cleaned, in: defaults)
         return normalized(cleaned)
     }
 
@@ -185,7 +173,13 @@ enum PersonalDictionary {
            let stored = try? JSONDecoder().decode(StoredDictionary.self, from: data) {
             return stored.entries
         }
-        return entries(in: defaults)
+        // Migrate the early string list once. Do not call entries() or save(),
+        // which would recurse while the current storage key is still missing.
+        let legacy = defaults.stringArray(forKey: legacyStorageKey) ?? []
+        guard !legacy.isEmpty else { return [] }
+        let migrated = normalized(legacy.map { PersonalDictionaryEntry(phrase: $0) })
+        persist(migrated, in: defaults)
+        return migrated
     }
 
     /// Persist a synced dictionary without dropping a spelling another locale keeps.
@@ -197,8 +191,16 @@ enum PersonalDictionary {
             if entry.updatedAt < entry.createdAt { entry.updatedAt = entry.createdAt }
             return entry
         }
+        persist(cleaned, in: defaults)
+    }
+
+    static func visibleEntries(_ entries: [PersonalDictionaryEntry]) -> [PersonalDictionaryEntry] {
+        normalized(entries)
+    }
+
+    private static func persist(_ entries: [PersonalDictionaryEntry], in defaults: UserDefaults) {
         if let data = try? JSONEncoder().encode(
-            StoredDictionary(version: 1, entries: cleaned)
+            StoredDictionary(version: 1, entries: entries)
         ) {
             defaults.set(data, forKey: storageKey)
             defaults.removeObject(forKey: legacyStorageKey)

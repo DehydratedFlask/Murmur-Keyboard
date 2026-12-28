@@ -296,7 +296,8 @@ final class ICloudSync: ObservableObject {
                 } else {
                     merged = mergeCollection(local: local, base: previous, remote: remote, limit: 250,
                                              name: { (item: PersonalDictionaryEntry) in Self.dictionaryName(item.phrase) },
-                                             editedAt: { $0.editedAt.timeIntervalSince1970 })
+                                             editedAt: { $0.editedAt.timeIntervalSince1970 },
+                                             visibleCount: { PersonalDictionary.visibleEntries($0).count })
                 }
                 guard preference.isValid(merged.value) else {
                     plan.oversized = true
@@ -353,7 +354,8 @@ final class ICloudSync: ObservableObject {
 
     private func mergeCollection<Item: Codable & Identifiable & Equatable>(
         local: Data, base: Baseline?, remote: Record?, limit: Int?,
-        name: (Item) -> String, editedAt: (Item) -> TimeInterval
+        name: (Item) -> String, editedAt: (Item) -> TimeInterval,
+        visibleCount: (([Item]) -> Int)? = nil
     ) -> Record where Item.ID == UUID {
         func decode(_ data: Data?) -> [Item] {
             guard let data else { return [] }
@@ -428,15 +430,23 @@ final class ICloudSync: ObservableObject {
         var items = (remoteItems + localItems).compactMap { result.removeValue(forKey: $0.id) }
         // Each device can be under the dictionary limit while their union is not.
         // Keep the newest entries so both devices can still sync the rest.
-        if let limit, items.count > limit {
-            let ranked = items.sorted {
-                (versions[$0.id] ?? 0, $0.id.uuidString) > (versions[$1.id] ?? 0, $1.id.uuidString)
+        if let limit {
+            let counted = visibleCount ?? { $0.count }
+            if counted(items) > limit {
+                let ranked = items.sorted {
+                    (versions[$0.id] ?? 0, $0.id.uuidString) > (versions[$1.id] ?? 0, $1.id.uuidString)
+                }
+                var keep: [Item] = []
+                for item in ranked {
+                    let next = keep + [item]
+                    if counted(next) <= limit { keep.append(item) }
+                }
+                let kept = Set(keep.map(\.id))
+                for item in items where !kept.contains(item.id) {
+                    versions[item.id] = changedAt
+                }
+                items.removeAll { !kept.contains($0.id) }
             }
-            let keep = Set(ranked.prefix(limit).map(\.id))
-            for item in items where !keep.contains(item.id) {
-                versions[item.id] = changedAt
-            }
-            items.removeAll { !keep.contains($0.id) }
         }
         return Record(value: SyncedPreferences.encode(items), modifiedAt: max(latest, versions.values.max() ?? 0),
                       entryVersions: versions)
