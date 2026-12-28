@@ -16,22 +16,9 @@ enum KeychainHelper {
     /// Overwrites any existing value for that key.
     @discardableResult
     static func save(_ value: String, service: String) -> Bool {
-        guard let data = value.data(using: .utf8) else { return false }
-
-        // Delete any existing item first
-        deleteItem(service: service)
-
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: service,
-            kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
-        ]
-
-        let status = SecItemAdd(query as CFDictionary, nil)
-        NotificationCenter.default.post(name: .murmurLocalPreferenceChanged, object: nil)
-        return status == errSecSuccess
+        let saved = upsert(value, service: service, synchronizable: false)
+        if saved { NotificationCenter.default.post(name: .murmurLocalPreferenceChanged, object: nil) }
+        return saved
     }
 
     /// Loads a string value from the Keychain for the given service key.
@@ -78,8 +65,13 @@ enum KeychainHelper {
     /// devices from briefly observing the item as deleted.
     @discardableResult
     static func saveSynchronizable(_ value: String, service: String) -> Bool {
+        upsert(value, service: service, synchronizable: true)
+    }
+
+    /// Never delete an existing key to replace it. A failed write must leave it readable.
+    private static func upsert(_ value: String, service: String, synchronizable: Bool) -> Bool {
         let data = Data(value.utf8)
-        let query = baseQuery(service: service, synchronizable: true)
+        let query = baseQuery(service: service, synchronizable: synchronizable)
         let update: [String: Any] = [kSecValueData as String: data]
         let status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
         if status == errSecSuccess { return true }

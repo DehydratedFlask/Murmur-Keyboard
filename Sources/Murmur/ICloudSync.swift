@@ -10,6 +10,7 @@ final class ICloudSync: ObservableObject {
         case off
         case active
         case unavailable
+        case accountChanged
         case quotaExceeded
         case keychainError
     }
@@ -18,6 +19,9 @@ final class ICloudSync: ObservableObject {
         var value: Data
         /// Seconds since 1970. Zero marks a value seeded before any edit.
         var modifiedAt: TimeInterval
+        // For collections, a version without a corresponding item records a deletion.
+        // Optional so records from earlier builds still decode.
+        var entryVersions: [UUID: TimeInterval]?
 
         func encoded() -> Data {
             let encoder = PropertyListEncoder()
@@ -42,6 +46,8 @@ final class ICloudSync: ObservableObject {
         static let baseline = "iCloudSyncBaseline"
         static let keyFingerprints = "iCloudSyncKeyFingerprints"
         static let account = "iCloudSyncAccount"
+        static let paused = "iCloudSyncPausedForAccountChange"
+        static let pendingKeyPulls = "iCloudSyncPendingKeyPulls"
     }
 
     /// iCloud key-value storage holds 1 MB in total.
@@ -86,8 +92,10 @@ final class ICloudSync: ObservableObject {
         self.cloudKeys = cloudKeys
         self.observesChanges = observesChanges
         self.now = now
-        let enabled = defaults.bool(forKey: Keys.enabled)
+        let paused = defaults.bool(forKey: Keys.paused)
+        let enabled = !paused && defaults.bool(forKey: Keys.enabled)
         isEnabled = enabled
+        if paused { status = .accountChanged }
         includesAPIKeys = enabled && defaults.bool(forKey: Keys.includesAPIKeys)
         baseline = defaults.data(forKey: Keys.baseline)
             .flatMap { try? PropertyListDecoder().decode([String: Baseline].self, from: $0) } ?? [:]
@@ -112,7 +120,7 @@ final class ICloudSync: ObservableObject {
     }
 
     func setEnabled(_ enabled: Bool) {
-        guard enabled != isEnabled else { return }
+        guard enabled != isEnabled, status != .accountChanged else { return }
         isEnabled = enabled
         defaults.set(enabled, forKey: Keys.enabled)
         // Progress stays so turning sync back on keeps edits made while it was off.
@@ -139,31 +147,33 @@ final class ICloudSync: ObservableObject {
         isSyncing = true
         defer { isSyncing = false }
 
-        guard let account = cloud.account(), cloud.synchronize() else {
+        guard let account = cloud.account() else {
             update(.unavailable)
             return
         }
-
-        let previous = defaults.data(forKey: Keys.account).flatMap(CloudAccount.init(archived:))
-        if let previous {
-            if !previous.isSame(as: account) {
-                accountChanged()
-                remember(account)
+        if let saved = defaults.data(forKey: Keys.account) {
+            guard let previous = CloudAccount(archived: saved), previous.isSame(as: account) else {
+                pauseForAccountChange()
+                return
             }
         } else {
-            remember(account)
+            guard let data = account.archived() else { update(.unavailable); return }
+            defaults.set(data, forKey: Keys.account)
         }
+        guard cloud.synchronize() else { update(.unavailable); return }
+        guard stillSignedIn(to: account) else { return }
 
         var restored = Set<String>()
         var keychainFailed = false
         if includesAPIKeys {
-            let result = syncAPIKeys()
+            guard let result = syncAPIKeys(account: account) else { return }
             keychainFailed = result.failed
             if result.restored { restored.insert(SyncedPreferences.apiKeysID) }
         }
 
         let plan = plan()
         for (key, data) in plan.uploads {
+            guard stillSignedIn(to: account) else { return }
             cloud.set(data, forKey: key)
         }
         if !plan.uploads.isEmpty { cloud.synchronize() }
@@ -182,8 +192,31 @@ final class ICloudSync: ObservableObject {
         announce(restored.union(plan.restored))
     }
 
-    private func remember(_ account: CloudAccount) {
-        defaults.set(account.archived(), forKey: Keys.account)
+    private func stillSignedIn(to account: CloudAccount) -> Bool {
+        guard let current = cloud.account() else { update(.unavailable); return false }
+        guard current.isSame(as: account) else { pauseForAccountChange(); return false }
+        return true
+    }
+
+    var accountForConfirmation: CloudAccount? {
+        status == .accountChanged ? cloud.account() : nil
+    }
+
+    /// A prompt shown for one account cannot authorize sharing with a later one.
+    func confirmAccountChange(_ account: CloudAccount) {
+        guard let current = accountForConfirmation, current.isSame(as: account),
+              let data = account.archived() else { return }
+        if defaults.data(forKey: Keys.account).flatMap(CloudAccount.init(archived:))?.isSame(as: account) != true {
+            baseline = [:]
+            keyFingerprints = [:]
+            for key in [Keys.baseline, Keys.keyFingerprints, Keys.pendingKeyPulls] {
+                defaults.removeObject(forKey: key)
+            }
+            defaults.set(data, forKey: Keys.account)
+        }
+        defaults.removeObject(forKey: Keys.paused)
+        status = .off
+        setEnabled(true)
     }
 
     private func announce(_ restored: Set<String>) {
@@ -251,7 +284,31 @@ final class ICloudSync: ObservableObject {
                 }
             }
 
-            guard let base = baseline[preference.id] else {
+            let previous = baseline[preference.id]
+            if previous?.local == local, previous?.record == remote { continue }
+
+            if preference.id == "snippets" || preference.id == "personalDictionary" {
+                let merged: Record
+                if preference.id == "snippets" {
+                    merged = mergeCollection(local: local, base: previous, remote: remote) {
+                        (item: Snippet) in item.trigger.lowercased()
+                    }
+                } else {
+                    merged = mergeCollection(local: local, base: previous, remote: remote) {
+                        (item: PersonalDictionaryEntry) in
+                        item.phrase.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+                    }
+                }
+                // Don't replace either device's collection with a truncated union.
+                guard preference.isValid(merged.value) else {
+                    plan.oversized = true
+                    continue
+                }
+                if merged == remote || store(merged) { restore(merged) }
+                continue
+            }
+
+            guard let base = previous else {
                 if let remote {
                     restore(remote)
                 } else {
@@ -282,16 +339,83 @@ final class ICloudSync: ObservableObject {
         return plan
     }
 
+    /// iCloud delivers whole arrays, including snapshots made before a peer's
+    /// changes arrived. Resolve each ID independently and keep deletions so
+    /// delayed snapshots cannot bring back entries that were removed.
+    private func mergeCollection<Item: Codable & Identifiable & Equatable>(
+        local: Data, base: Baseline?, remote: Record?, name: (Item) -> String
+    ) -> Record where Item.ID == UUID {
+        func decode(_ data: Data?) -> [Item] {
+            guard let data else { return [] }
+            return (try? JSONDecoder().decode([Item].self, from: data)) ?? []
+        }
+        let localItems = decode(local)
+        let prior = decode(base?.local)
+        let remoteItems = decode(remote?.value)
+        func index(_ items: [Item]) -> [UUID: Item] {
+            Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        }
+        let before = index(prior)
+        let current = index(localItems)
+        let incoming = index(remoteItems)
+        let latest = max(base?.record.modifiedAt ?? 0, remote?.modifiedAt ?? 0)
+        let changedAt = max(now().timeIntervalSince1970, latest.nextUp)
+
+        // Seed legacy records with their snapshot time. Missing IDs in a new
+        // snapshot are unknown unless that device explicitly deleted them.
+        var versions = base?.record.entryVersions ?? [:]
+        for item in prior where versions[item.id] == nil {
+            versions[item.id] = base?.record.modifiedAt
+        }
+        var remoteVersions = remote?.entryVersions ?? [:]
+        for item in remoteItems where remoteVersions[item.id] == nil {
+            remoteVersions[item.id] = remote?.modifiedAt
+        }
+        var result = current
+        for (id, version) in remoteVersions where version >= (versions[id] ?? -1) {
+            result[id] = incoming[id]
+            versions[id] = version
+        }
+        // Unsynced local changes win on their own IDs, including local deletes.
+        // On first sync combine the lists, respecting known remote deletions.
+        for id in Set(before.keys).union(current.keys) where before[id] != current[id] {
+            if base == nil && remoteVersions[id] != nil { continue }
+            result[id] = current[id]
+            versions[id] = base == nil ? 0 : changedAt
+        }
+
+        // Independently created entries can have different IDs but the same
+        // trigger or spelling. Keep the most recent edit, with a stable tie break.
+        let byName = Dictionary(grouping: result.values, by: name)
+        for duplicates in byName.values where duplicates.count > 1 {
+            let winner = duplicates.max {
+                (versions[$0.id] ?? 0, $0.id.uuidString) < (versions[$1.id] ?? 0, $1.id.uuidString)
+            }
+            for item in duplicates where item.id != winner?.id {
+                result[item.id] = nil
+                versions[item.id] = changedAt
+            }
+        }
+        // Retain the cloud order and append local additions to avoid reordering
+        // the same content on each sync.
+        let items = (remoteItems + localItems).compactMap { result.removeValue(forKey: $0.id) }
+        return Record(value: SyncedPreferences.encode(items), modifiedAt: max(latest, versions.values.max() ?? 0),
+                      entryVersions: versions)
+    }
+
     // MARK: - API keys
 
-    private func syncAPIKeys() -> (restored: Bool, failed: Bool) {
+    private func syncAPIKeys(account: CloudAccount) -> (restored: Bool, failed: Bool)? {
         var restored = false
         var failed = false
         let previous = keyFingerprints
+        let pending = Set(defaults.stringArray(forKey: Keys.pendingKeyPulls) ?? [])
+        var retry = pending
 
         for provider in CloudProvider.allCases {
             let localLookup = localKeys.lookup(provider)
             let remoteLookup = cloudKeys.lookup(provider)
+            guard stillSignedIn(to: account) else { return nil }
             if case .failed = localLookup { failed = true; continue }
             if case .failed = remoteLookup { failed = true; continue }
 
@@ -302,9 +426,14 @@ final class ICloudSync: ObservableObject {
 
             func pull() {
                 if local != remote {
-                    guard Self.write(remote, for: provider, to: localKeys) else { failed = true; return }
+                    guard Self.write(remote, for: provider, to: localKeys) else {
+                        retry.insert(provider.rawValue)
+                        failed = true
+                        return
+                    }
                     restored = true
                 }
+                retry.remove(provider.rawValue)
                 keyFingerprints[provider.rawValue] = remotePrint
             }
 
@@ -312,9 +441,16 @@ final class ICloudSync: ObservableObject {
                 if local != remote {
                     guard Self.write(local, for: provider, to: cloudKeys) else { failed = true; return }
                 }
+                retry.remove(provider.rawValue)
                 keyFingerprints[provider.rawValue] = localPrint
             }
 
+            // A failed replacement can leave the local item missing. Retry the
+            // pull even after relaunch instead of exporting an unintended deletion.
+            if pending.contains(provider.rawValue), local == nil {
+                pull()
+                continue
+            }
             guard let base = keyFingerprints[provider.rawValue] else {
                 if remote != nil { pull() } else { push() }
                 continue
@@ -322,11 +458,14 @@ final class ICloudSync: ObservableObject {
 
             if localPrint != base {
                 push()
-            } else if remotePrint != base {
+            } else if remotePrint != base || pending.contains(provider.rawValue) {
                 pull()
             }
         }
 
+        if retry != pending {
+            defaults.set(retry.sorted(), forKey: Keys.pendingKeyPulls)
+        }
         if keyFingerprints != previous {
             defaults.set(keyFingerprints, forKey: Keys.keyFingerprints)
         }
@@ -351,19 +490,11 @@ final class ICloudSync: ObservableObject {
 
     // MARK: - Lifecycle
 
-    private func accountChanged() {
-        resetProgress()
-        // API keys never move into a different iCloud account on their own.
-        includesAPIKeys = false
-        defaults.set(false, forKey: Keys.includesAPIKeys)
-    }
-
-    private func resetProgress() {
-        baseline = [:]
-        keyFingerprints = [:]
-        for key in [Keys.baseline, Keys.keyFingerprints, Keys.account] {
-            defaults.removeObject(forKey: key)
-        }
+    private func pauseForAccountChange() {
+        // Keep the previous identity and progress until the user chooses to reconnect.
+        defaults.set(true, forKey: Keys.paused)
+        setEnabled(false)
+        status = .accountChanged
     }
 
     private func update(_ newStatus: Status) {

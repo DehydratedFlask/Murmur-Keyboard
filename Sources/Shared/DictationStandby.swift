@@ -156,8 +156,8 @@ struct StandbyPolicy: Equatable, Sendable {
             return
         }
         duration = newDuration
-        if !isBusy { idleSince = now }
-        expiresAt = expiry(from: now)
+        // Power, thermal and scene changes aren't fresh microphone activity.
+        expiresAt = expiry(from: idleSince ?? now)
     }
 
     private func expiry(from now: Date) -> Date {

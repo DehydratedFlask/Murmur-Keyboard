@@ -86,10 +86,6 @@ enum SyncedPreferences {
                 cloud.provider.rawValue
             }, isValid: { CloudProvider(rawValue: $0) != nil }, write: { raw in
                 guard let provider = CloudProvider(rawValue: raw) else { return }
-                // Consent to send audio stays on each device.
-                if cloud.isEnabled, !cloud.isDisclosureAccepted {
-                    cloud.isEnabled = false
-                }
                 cloud.provider = provider
             }),
         ]

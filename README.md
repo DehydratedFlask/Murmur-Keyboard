@@ -114,6 +114,12 @@ Sync then runs in the background. On-device models and history stay on the
 device. **Include cloud API keys** is a separate option that shares API keys
 through iCloud Keychain. Both options are off by default.
 
+Murmur merges snippets and vocabulary entry by entry. When the same entry
+changes on both devices, the pending local edit wins on the device syncing it.
+Changing iCloud accounts turns sync off. Turn it back on and confirm before
+sharing local content with the current account. Key sharing stays off until
+you enable it separately.
+
 ## Capture, review, and recovery
 
 - Interrupted/failed recordings stay in **Saved recording** cards. Retry the same audio, keep it for later, export it, or discard it. Successful transcription removes recovery audio after history is saved.

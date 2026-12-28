@@ -47,7 +47,12 @@ shares a microphone loudness value with its keyboard to animate the waveform.
 ## Optional Cloud Dictation
 
 Cloud dictation is off by default. Turning it on for the first time requires
-acceptance of an in-app disclosure that covers whichever provider you select.
+acceptance of an in-app disclosure that covers whichever provider you select,
+including a provider restored through iCloud. If you previously agreed to
+a notice naming one provider, that agreement covers only that provider.
+Switching to another provider requires its own existing consent or acceptance
+of the new notice.
+
 When enabled and an API key is configured for the selected provider:
 
 - The recorded audio is transmitted over HTTPS to the selected provider.
@@ -69,7 +74,10 @@ restored on your other devices. This uses the iCloud account already signed in
 on your device. Transcription history, recordings and on-device models are not
 synced. If you separately choose to include cloud transcription API keys, those
 keys are shared only through iCloud Keychain. Turning sync off stops syncing and
-keeps your current settings on your device.
+keeps your current settings on your device. If the iCloud account changes,
+sync pauses until you confirm sharing your local settings, vocabulary and
+snippets with the current account. API key sharing stays off until you turn
+it on again.
 
 ## Keyboard Extension and Full Access
 

@@ -1053,6 +1053,7 @@ private struct CloudSettingsView: View {
     @State private var apiKeyInput: String = ""
     @State private var cloudStatus: CloudConnectionStatus = .notConfigured
     @State private var showPrivacyDisclosure = false
+    @State private var pendingProvider: CloudProvider?
     @State private var testTask: Task<Void, Never>?
     @State private var selectedCloudModelID: String = CloudProvider.groq.defaultModelID
     @State private var selectedCloudRegionID: String?
@@ -1105,9 +1106,13 @@ private struct CloudSettingsView: View {
                 cloudStatus = .notConfigured
             }
         }
-        .sheet(isPresented: $showPrivacyDisclosure) {
+        .sheet(isPresented: $showPrivacyDisclosure, onDismiss: { pendingProvider = nil }) {
             CloudPrivacyDisclosureSheet(
                 onAccept: {
+                    if let pendingProvider {
+                        settings.provider = pendingProvider
+                        loadState(for: pendingProvider)
+                    }
                     settings.acceptDisclosureAndEnable()
                     showPrivacyDisclosure = false
                 },
@@ -1125,7 +1130,12 @@ private struct CloudSettingsView: View {
                     get: { selectedProvider },
                     set: { newProvider in
                         guard newProvider != selectedProvider else { return }
-                        cloudProviderRaw = newProvider.rawValue
+                        guard settings.hasConsent(for: newProvider) else {
+                            pendingProvider = newProvider
+                            showPrivacyDisclosure = true
+                            return
+                        }
+                        settings.provider = newProvider
                         loadState(for: newProvider)
                     }
                 ))
@@ -1254,7 +1264,7 @@ private struct CloudSettingsView: View {
                     Text("Choose the region you picked when signing up for \(selectedProvider.displayName).")
                 }
                 if hasAPIKey {
-                    Text("Audio is sent to \(selectedProvider.displayName) for transcription. Falls back to on-device if cloud fails. Your API key is stored securely on this iPhone.")
+                    Text("Audio is sent to \(selectedProvider.displayName) for transcription. Falls back to on-device if cloud fails. Your key stays in Keychain and can sync through iCloud Keychain if you turn on Include cloud API keys.")
                 } else {
                     Text("No \(selectedProvider.displayName) API key yet. Dictation uses your on-device model until you add one.")
                 }
@@ -1576,12 +1586,12 @@ struct CloudPrivacyDisclosureSheet: View {
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity)
 
-                    Text("When you enable Cloud Dictation, your voice recordings will be sent to the cloud provider you choose for transcription. This means your audio data will leave your device and be processed on external servers.")
+                    Text("Cloud Dictation sends each recording to your selected provider for transcription. Murmur may also send enabled spellings from your personal dictionary to improve recognition.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineSpacing(4)
 
-                    Text("Murmur does not store or have access to your API key or audio data on our servers. Your API key is stored only on your device.")
+                    Text("Murmur stores API keys in Keychain on this iPhone. If you turn on Include cloud API keys, iCloud Keychain also shares them across your devices. Murmur does not receive your audio or keys on its own servers.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineSpacing(4)
@@ -1591,7 +1601,7 @@ struct CloudPrivacyDisclosureSheet: View {
                             .font(.subheadline.weight(.semibold))
 
                         BulletPoint("Your voice recordings will be transmitted over the internet")
-                        BulletPoint("The selected provider's privacy policy applies to your data")
+                        BulletPoint("This choice covers any provider you select, including one restored through iCloud. That provider’s privacy policy applies.")
                         BulletPoint("You are responsible for your own API key and usage")
                     }
 

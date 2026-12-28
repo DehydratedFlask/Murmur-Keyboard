@@ -580,9 +580,7 @@ final class CaptureCoordinator: ObservableObject {
         }.store(in: &subscriptions)
         center.publisher(for: UIApplication.didEnterBackgroundNotification).receive(on: DispatchQueue.main).sink { [weak self] _ in
             guard let self, standby.isActive, !isCapturing else { return }
-            standby.updateDuration(standbyDuration, now: Date())
-            refreshStandbyActivity()
-            publishLease()
+            standbyDurationChanged()
         }.store(in: &subscriptions)
         center.publisher(for: UIApplication.didBecomeActiveNotification).receive(on: DispatchQueue.main).sink { [weak self] _ in
             guard let self else { return }
@@ -728,15 +726,13 @@ final class CaptureCoordinator: ObservableObject {
 
     func standbyDurationChanged() {
         guard standby.isActive else { return }
-        standby.updateDuration(standbyDuration, now: Date())
-        if !standby.isActive {
-            recorder.releaseWarmEngine()
-            if recorder.isRecording { SharedDefaults.setInPlaceSession(nil) }
-            if !recorder.isRecording { MurmurDictationLiveActivity.end() }
-            releaseBackgroundModel()
-        } else if !isCapturing {
-            refreshStandbyActivity()
-        }
+        let duration = standbyDuration
+        guard duration > 0 else { return endStandby(.disabled) }
+        let now = Date()
+        if standby.hasExpired(now: now) { return endStandby(.idleTimeout) }
+        standby.updateDuration(duration, now: now)
+        if standby.hasExpired(now: now) { return endStandby(.idleTimeout) }
+        if !isCapturing { refreshStandbyActivity() }
         publishLease()
     }
 

@@ -84,14 +84,20 @@ struct CloudSettings {
 
     var provider: CloudProvider {
         get { defaults.string(forKey: Self.providerKey).flatMap(CloudProvider.init(rawValue:)) ?? .groq }
-        nonmutating set { defaults.set(newValue.rawValue, forKey: Self.providerKey) }
+        nonmutating set {
+            // A provider restored from iCloud must respect this device's consent.
+            if isEnabled && !hasConsent(for: newValue) { isEnabled = false }
+            defaults.set(newValue.rawValue, forKey: Self.providerKey)
+        }
     }
 
-    /// The privacy disclosure is accepted once for all providers.
-    var isDisclosureAccepted: Bool {
+    /// Older notices named one recipient. Only the new notice covers all providers.
+    func hasConsent(for provider: CloudProvider) -> Bool {
         defaults.bool(forKey: Self.disclosureAcceptedKey)
-            || CloudProvider.allCases.contains { defaults.bool(forKey: $0.legacyDisclosureAcceptedKey) }
+            || defaults.bool(forKey: provider.legacyDisclosureAcceptedKey)
     }
+
+    var isDisclosureAccepted: Bool { hasConsent(for: provider) }
 
     /// Turns cloud dictation on when the disclosure was already accepted.
     /// Returns false when the disclosure has to be shown first.
@@ -138,8 +144,8 @@ struct CloudSettings {
     }
 
     var route: TranscriptionRoute {
-        guard isEnabled else { return .onDevice }
         let provider = self.provider
+        guard isEnabled, hasConsent(for: provider) else { return .onDevice }
         guard let key = apiKey(for: provider) else { return .missingAPIKey(provider) }
         return .cloud(provider, apiKey: key, model: model(for: provider))
     }
