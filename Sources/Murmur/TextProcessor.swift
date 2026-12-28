@@ -1531,8 +1531,15 @@ enum DictationLayout {
             if keepsOrdinals, let marker = item.range(of: ordinal, options: .regularExpression) {
                 // An ordinal the local layout kept is part of the item itself.
                 let spoken = normalizedStart(String(item[marker]))
-                let kept = normalizedStart(body(numbered[number - 1]))
-                if kept != spoken, !kept.hasPrefix(spoken + " ") {
+                let kept = body(numbered[number - 1])
+                func leading(_ text: String) -> Int {
+                    let words = text.split(separator: " ").map { key(String($0)) }
+                    let pattern = spoken.split(separator: " ").map(String.init)
+                    var count = 0
+                    while !pattern.isEmpty, words.dropFirst(count * pattern.count).starts(with: pattern) { count += 1 }
+                    return count
+                }
+                if leading(item) > leading(kept) {
                     item.removeSubrange(marker)
                 }
             }
