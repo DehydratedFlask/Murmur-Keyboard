@@ -29,6 +29,9 @@
 		5B214DAB1EF667EA1473632C /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 254C34AE029C127E98D897BF /* PrivacyInfo.xcprivacy */; };
 		63E1EF210BE59565A74D7C81 /* MurmurWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = D605DBF25E6BDBAAE15AB1BF /* MurmurWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		6DA49FB9CCA842FA4B2688C0 /* MurmurApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED35761EBF7EF881FA0E7BB9 /* MurmurApp.swift */; };
+		29F85A3546068B669B00D262 /* CloudLanguages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D8E4BCC962FC6899D0ABACB /* CloudLanguages.swift */; };
+		E5A44084E5AA951B6C96170C /* CloudProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34986946B83A2CA46E052BEB /* CloudProvider.swift */; };
+		CECF31BB399D8774A6F54049 /* CloudTranscriptionClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 347141AEF59483A44CB8CE0A /* CloudTranscriptionClient.swift */; };
 		7801BBB826DED11D57466728 /* CloudTranscriptionService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1DC6424CB3B8F16902AB37D2 /* CloudTranscriptionService.swift */; };
 		92E4016D915EA080EA0823A4 /* FluidAudio in Frameworks */ = {isa = PBXBuildFile; productRef = 428C87E32996A89D6D2D668E /* FluidAudio */; };
 		97E069AE955DE68E4EF903AD /* DarwinNotificationCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BA6007B1162B90620FB693D /* DarwinNotificationCenter.swift */; };
@@ -95,6 +98,9 @@
 		6B2E9C4A1D7F3058E2A4C9D1 /* SpeechSegmenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechSegmenter.swift; sourceTree = "<group>"; };
 		1BA6007B1162B90620FB693D /* DarwinNotificationCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DarwinNotificationCenter.swift; sourceTree = "<group>"; };
 		D6E7F8091A2B3C4D5E6F7081 /* OnboardingProgress.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingProgress.swift; sourceTree = "<group>"; };
+		0D8E4BCC962FC6899D0ABACB /* CloudLanguages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudLanguages.swift; sourceTree = "<group>"; };
+		34986946B83A2CA46E052BEB /* CloudProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudProvider.swift; sourceTree = "<group>"; };
+		347141AEF59483A44CB8CE0A /* CloudTranscriptionClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudTranscriptionClient.swift; sourceTree = "<group>"; };
 		1DC6424CB3B8F16902AB37D2 /* CloudTranscriptionService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudTranscriptionService.swift; sourceTree = "<group>"; };
 		254C34AE029C127E98D897BF /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		3E76F65BA5EB338EDBE2C26B /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
@@ -222,6 +228,9 @@
 				E739EF1FADFE80736765782E /* RecordingDraftStore.swift */,
 				FBF74434C602C47E5BAA6CED /* Assets.xcassets */,
 				DD15486FE9E2405472EDB018 /* AudioRecorder.swift */,
+				0D8E4BCC962FC6899D0ABACB /* CloudLanguages.swift */,
+				34986946B83A2CA46E052BEB /* CloudProvider.swift */,
+				347141AEF59483A44CB8CE0A /* CloudTranscriptionClient.swift */,
 				1DC6424CB3B8F16902AB37D2 /* CloudTranscriptionService.swift */,
 				E49B8BFD4899D49213E66351 /* ContentView.swift */,
 				BA0E563F85E519D1E62A21CB /* Info.plist */,
@@ -393,6 +402,9 @@
 				C6F1E8F88B914112B7FFD7BE /* TranscriptEditorView.swift in Sources */,
 				7DF84EE4AE181DF4B9E0D430 /* RecordingDraftStore.swift in Sources */,
 				3FB2E1F1BC1D7801B402C165 /* AudioRecorder.swift in Sources */,
+				29F85A3546068B669B00D262 /* CloudLanguages.swift in Sources */,
+				E5A44084E5AA951B6C96170C /* CloudProvider.swift in Sources */,
+				CECF31BB399D8774A6F54049 /* CloudTranscriptionClient.swift in Sources */,
 				7801BBB826DED11D57466728 /* CloudTranscriptionService.swift in Sources */,
 				0709B9D315755E7B821D9759 /* ContentView.swift in Sources */,
 				1297502E66E35033129E63F9 /* DarwinNotificationCenter.swift in Sources */,

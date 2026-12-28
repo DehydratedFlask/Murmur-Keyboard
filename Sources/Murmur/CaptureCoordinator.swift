@@ -482,17 +482,11 @@ final class CaptureCoordinator: ObservableObject {
                     defer {
                         if inputURL != audioURL { try? FileManager.default.removeItem(at: inputURL) }
                     }
-                    if CloudTranscriptionService.isReady {
-                        do {
-                            rawText = try await CloudTranscriptionService.transcribe(audioURL: inputURL, languageCode: draft.languageCode)
-                        } catch {
-                            try Task.checkCancellation()
-                            rawText = try await transcriptionService.transcribe(audioURL: inputURL, languageCode: draft.languageCode)
-                            didFallback = true
-                        }
-                    } else {
-                        rawText = try await transcriptionService.transcribe(audioURL: inputURL, languageCode: draft.languageCode)
+                    let transcription = try await CloudTranscriptionService.transcribe(audioURL: inputURL, languageCode: draft.languageCode) {
+                        try await transcriptionService.transcribe(audioURL: inputURL, languageCode: draft.languageCode)
                     }
+                    rawText = transcription.text
+                    didFallback = transcription.didFallback
                     try Task.checkCancellation()
                     latestDraft = try draftStore.update(draft, message: "Transcribed. Finishing text…", rawText: rawText)
                 }

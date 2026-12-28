@@ -1,6 +1,6 @@
 # Murmur - Privacy Policy
 
-**Last updated:** December 27, 2026
+**Last updated:** December 28, 2026
 
 ## Overview
 
@@ -38,14 +38,18 @@ unless you enable cloud dictation or explicitly export a recording.
 
 ## Optional Cloud Dictation
 
-Cloud dictation is off by default and requires an API key plus acceptance of an
-in-app disclosure for the selected provider. When enabled:
+Cloud dictation is off by default. Turning it on for the first time requires
+acceptance of an in-app disclosure that covers whichever provider you select.
+When enabled and an API key is configured for the selected provider:
 
 - The recorded audio is transmitted over HTTPS to the selected provider.
 - Enabled personal-dictionary spellings may be included as recognition hints.
 - Murmur stores the API key in the iOS Keychain.
-- If the provider is unavailable, Murmur may fall back to on-device
+- If the provider is unavailable, Murmur falls back to on-device
   transcription.
+
+If cloud dictation is on and the selected provider has no API key, Murmur
+uses on-device transcription and sends no audio.
 
 You can disable cloud dictation at any time in Settings.
 

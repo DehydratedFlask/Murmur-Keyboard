@@ -8,15 +8,24 @@ struct DictateView: View {
     let showSettings: () -> Void
     @AppStorage("formattingSurface", store: SharedDefaults.suite) private var formatting = DictationSurface.automatic.rawValue
     @AppStorage("dictationAutoDetectLanguage", store: SharedDefaults.suite) private var automaticLanguage = true
+    @AppStorage(CloudSettings.enabledKey) private var cloudDictationEnabled = false
+    @AppStorage(CloudSettings.providerKey) private var cloudProviderRaw = CloudProvider.groq.rawValue
     @State private var selectedLanguageCode = SharedDefaults.selectedLanguages.first ?? "en"
+    @State private var transcriptionRoute = CloudTranscriptionService.settings.route
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 VStack(alignment: .leading, spacing: 12) {
-                    if CloudTranscriptionService.isReady {
-                        Label("Dictating with \(CloudTranscriptionService.selectedProvider.displayName) · On-device fallback", systemImage: "cloud")
+                    switch transcriptionRoute {
+                    case .cloud(let provider, _, _):
+                        Label("Dictating with \(provider.displayName) · On-device fallback", systemImage: "cloud")
                             .font(.subheadline.weight(.medium))
+                    case .missingAPIKey(let provider):
+                        Label("Dictating on-device · No \(provider.displayName) API key", systemImage: "icloud.slash")
+                            .font(.subheadline.weight(.medium))
+                    case .onDevice:
+                        EmptyView()
                     }
                     ModelStatusView(service: capture.transcriptionService)
                 }
@@ -93,7 +102,15 @@ struct DictateView: View {
         }
         .background(Color(.systemGroupedBackground))
         .murmurTabBarClearance()
-        .onAppear { selectedLanguageCode = SharedDefaults.selectedLanguages.first ?? "en" }
+        .onAppear {
+            selectedLanguageCode = SharedDefaults.selectedLanguages.first ?? "en"
+            transcriptionRoute = CloudTranscriptionService.settings.route
+        }
+        .onChange(of: cloudDictationEnabled) { transcriptionRoute = CloudTranscriptionService.settings.route }
+        .onChange(of: cloudProviderRaw) { transcriptionRoute = CloudTranscriptionService.settings.route }
+        .onReceive(NotificationCenter.default.publisher(for: CloudSettings.apiKeyDidChange)) { _ in
+            transcriptionRoute = CloudTranscriptionService.settings.route
+        }
         .onChange(of: transcription.selectedEngine) { selectedLanguageCode = SharedDefaults.selectedLanguages.first ?? "en" }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             selectedLanguageCode = SharedDefaults.selectedLanguages.first ?? "en"
