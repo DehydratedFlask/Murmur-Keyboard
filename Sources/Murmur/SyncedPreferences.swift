@@ -72,7 +72,10 @@ enum SyncedPreferences {
             make("personalDictionary", read: {
                 PersonalDictionary.storedEntries(in: standard)
             }, isValid: { (entries: [PersonalDictionaryEntry]) in
-                entries.count <= 250
+                // Hidden spellings can push storage past the 250 visible words.
+                // Every device uses this same rule, and a dictionary a device
+                // can store is not rejected for that extra raw count.
+                Set(entries.map(\.id)).count == entries.count
             }, write: {
                 PersonalDictionary.saveSynced($0, in: standard)
             }),

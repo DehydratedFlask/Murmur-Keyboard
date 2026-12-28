@@ -294,7 +294,7 @@ final class ICloudSync: ObservableObject {
                                              name: { (item: Snippet) in Self.snippetName(item.trigger) },
                                              editedAt: { _ in 0 })
                 } else {
-                    merged = mergeCollection(local: local, base: previous, remote: remote, limit: 250,
+                    merged = mergeCollection(local: local, base: previous, remote: remote, limit: nil,
                                              name: { (item: PersonalDictionaryEntry) in Self.dictionaryName(item.phrase) },
                                              editedAt: { $0.editedAt.timeIntervalSince1970 })
                 }
