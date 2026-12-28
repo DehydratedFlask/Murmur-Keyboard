@@ -48,6 +48,9 @@ class KeyboardViewController: UIInputViewController {
     /// A text-change pass is already queued for the next runloop turn.
     private var textChangeScheduled = false
     private var acceptsInput = false
+    /// Darwin handlers are process-wide, and an outgoing keyboard can disappear
+    /// after the next app's keyboard has appeared.
+    private static weak var observerOwner: KeyboardViewController?
     private var lastDocumentID: UUID?
 
     /// Stale-session timeout, driven by the app's Session duration setting.
@@ -164,6 +167,7 @@ class KeyboardViewController: UIInputViewController {
         viewModel.textDocumentProxy = nil
         stopDarwinObservers()
         stopPendingTextTimer()
+        viewModel.suspendFallbackChecks()
         viewModel.invalidateTypingContext()
     }
 
@@ -289,6 +293,7 @@ class KeyboardViewController: UIInputViewController {
     // MARK: - Darwin Notification Observers
 
     private func startDarwinObservers() {
+        Self.observerOwner = self
         // Listen for instant cross-process signals from the main app
         DarwinNotificationCenter.observe(.keyboardHistoryChanged) { [weak self] in
             Task { @MainActor in self?.viewModel.reloadHistory() }
@@ -322,6 +327,8 @@ class KeyboardViewController: UIInputViewController {
     }
 
     private func stopDarwinObservers() {
+        guard Self.observerOwner === self else { return }
+        Self.observerOwner = nil
         DarwinNotificationCenter.removeObserver(.preferencesChanged)
         DarwinNotificationCenter.removeObserver(.keyboardHistoryChanged)
         DarwinNotificationCenter.removeObserver(.transcriptionReady)
@@ -1587,9 +1594,17 @@ final class KeyboardViewModel: ObservableObject {
         }
     }
 
+    /// A hidden keyboard must not open Murmur over whatever app is now in front.
+    func suspendFallbackChecks() {
+        warmFallbackTask?.cancel()
+        warmFallbackTask = nil
+        pauseFallbackTask?.cancel()
+        pauseFallbackTask = nil
+    }
+
     /// Recovers when the app that owns this dictation has gone away.
     func checkDictationHealth() {
-        guard hasFullAccess, let sessionID = activeSessionID else { return }
+        guard hasFullAccess, textDocumentProxy != nil, let sessionID = activeSessionID else { return }
         let state = SharedDefaults.dictationState()
         guard state.sessionID == sessionID else { return }
         let now = Date()

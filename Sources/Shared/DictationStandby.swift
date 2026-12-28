@@ -80,18 +80,36 @@ enum MemoryPressureResponse: Equatable, Sendable {
 struct StandbyPolicy: Equatable, Sendable {
     static let lowPowerLimit: TimeInterval = 5 * 60
     static let pressureLimit: TimeInterval = 2 * 60
+    /// Longest idle window a session may use.
+    static let maximumDuration: TimeInterval = 60 * 60
+    /// How long an idle session keeps the model in memory. The microphone
+    /// session can outlast this; the next dictation reloads the model.
+    static let modelRetention: TimeInterval = 20 * 60
+    /// Below this much headroom before the process memory limit, release the model.
+    static let minimumHeadroom: UInt64 = 150 * 1_048_576
 
     private(set) var expiresAt: Date?
     private(set) var duration: TimeInterval = 0
     private(set) var isBusy = false
     private(set) var endReason: StandbyEndReason?
     private(set) var unloadAfterCapture = false
+    private(set) var idleSince: Date?
 
     var isActive: Bool { expiresAt != nil }
 
-    static func effectiveDuration(minutes: Int, lowPower: Bool) -> TimeInterval {
-        let requested = TimeInterval(max(0, minutes) * 60)
-        return lowPower ? min(requested, lowPowerLimit) : requested
+    static func effectiveDuration(minutes: Int, lowPower: Bool, hot: Bool = false) -> TimeInterval {
+        let requested = min(TimeInterval(max(0, minutes) * 60), maximumDuration)
+        return lowPower || hot ? min(requested, lowPowerLimit) : requested
+    }
+
+    /// `available` is `os_proc_available_memory()`, which is 0 when unknown.
+    static func isHeadroomLow(_ available: UInt64) -> Bool {
+        available > 0 && available < minimumHeadroom
+    }
+
+    func shouldReleaseModel(now: Date) -> Bool {
+        guard isActive, !isBusy, let idleSince else { return false }
+        return now.timeIntervalSince(idleSince) >= Self.modelRetention
     }
 
     @discardableResult
@@ -102,6 +120,7 @@ struct StandbyPolicy: Equatable, Sendable {
         }
         self.duration = duration
         isBusy = busy
+        idleSince = busy ? nil : now
         expiresAt = now.addingTimeInterval(duration)
         endReason = nil
         return true
@@ -110,6 +129,7 @@ struct StandbyPolicy: Equatable, Sendable {
     mutating func captureBegan(now: Date) {
         guard isActive else { return }
         isBusy = true
+        idleSince = nil
         expiresAt = now.addingTimeInterval(duration)
     }
 
@@ -119,6 +139,7 @@ struct StandbyPolicy: Equatable, Sendable {
         unloadAfterCapture = false
         guard isActive else { return unload }
         isBusy = false
+        idleSince = now
         let window = unload ? min(duration, Self.pressureLimit) : duration
         expiresAt = now.addingTimeInterval(window)
         return unload
@@ -131,6 +152,7 @@ struct StandbyPolicy: Equatable, Sendable {
             return
         }
         duration = newDuration
+        if !isBusy { idleSince = now }
         expiresAt = now.addingTimeInterval(newDuration)
     }
 
@@ -143,6 +165,7 @@ struct StandbyPolicy: Equatable, Sendable {
         guard isActive || reason == .disabled else { return }
         expiresAt = nil
         isBusy = false
+        idleSince = nil
         endReason = reason
     }
 
@@ -169,6 +192,8 @@ enum DictationWatchdog {
     static let acknowledgementLimit: TimeInterval = 2.5
     static let startLimit: TimeInterval = 8
     static let stopLimit: TimeInterval = 4
+    /// Past this, the user has moved on, so opening Murmur would be a surprise.
+    static let staleStartLimit: TimeInterval = 20
 
     enum Decision: Equatable, Sendable {
         case wait
@@ -190,6 +215,7 @@ enum DictationWatchdog {
         switch phase {
         case .preparing:
             guard startedInPlace else { return .wait }
+            if elapsed >= staleStartLimit { return .recover(staleStartMessage) }
             guard alive, let lease else { return .openApp }
             if lease.fallbackSessionID == sessionID { return .openApp }
             if lease.captureSessionID == sessionID {
@@ -212,5 +238,6 @@ enum DictationWatchdog {
         }
     }
 
+    static let staleStartMessage = "Dictation didn’t start. Tap to try again."
     static let lostMessage = "Murmur stopped running. Saved audio is in Murmur’s History."
 }

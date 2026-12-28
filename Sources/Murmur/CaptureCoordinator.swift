@@ -1,4 +1,5 @@
 import Combine
+import os
 import SwiftUI
 
 /// App-lifetime owner of capture, recovery and delivery. Navigation never owns audio work.
@@ -41,6 +42,9 @@ final class CaptureCoordinator: ObservableObject {
     private var inPlaceSessionID: String?
     private var memoryPressureSource: DispatchSourceMemoryPressure?
     private var lastMemoryWarning: Date?
+    private var reloadsModelOnForeground = false
+    private var endedDuringCapture = false
+    private var headroomCheck = 0
     private var hasBootstrapped = false
     private var holdsCaptureLease = false
     private var lifecycle = CaptureLifecycle()
@@ -55,6 +59,9 @@ final class CaptureCoordinator: ObservableObject {
         iCloudSync.onRestore = { [weak self] restored in
             if restored.contains(MurmurPreferences.historyRetentionKey) {
                 self?.store.applyRetentionPolicy()
+            }
+            if restored.contains(MurmurPreferences.sessionDurationKey) {
+                self?.standbyDurationChanged()
             }
             DarwinNotificationCenter.post(.preferencesChanged)
         }
@@ -459,7 +466,8 @@ final class CaptureCoordinator: ObservableObject {
     private var standbyDuration: TimeInterval {
         StandbyPolicy.effectiveDuration(
             minutes: MurmurPreferences.sessionDuration.minutes,
-            lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled
+            lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
+            hot: ProcessInfo.processInfo.thermalState == .serious
         )
     }
 
@@ -517,7 +525,12 @@ final class CaptureCoordinator: ObservableObject {
             publishLease()
         }.store(in: &subscriptions)
         center.publisher(for: UIApplication.didBecomeActiveNotification).receive(on: DispatchQueue.main).sink { [weak self] _ in
-            self?.publishLease()
+            guard let self else { return }
+            if reloadsModelOnForeground {
+                reloadsModelOnForeground = false
+                prepareModel()
+            }
+            publishLease()
         }.store(in: &subscriptions)
         let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
         source.setEventHandler { [weak self, weak source] in
@@ -530,14 +543,23 @@ final class CaptureCoordinator: ObservableObject {
     }
 
     private func checkThermalState() {
-        guard ProcessInfo.processInfo.thermalState == .critical, standby.isActive, !isCapturing else { return }
-        endStandby(.thermal)
+        guard standby.isActive else { return }
+        switch ProcessInfo.processInfo.thermalState {
+        case .critical:
+            if !isCapturing { endStandby(.thermal) }
+        case .serious:
+            if standby.duration > standbyDuration { standbyDurationChanged() }
+        default:
+            break
+        }
     }
 
     private func handleInPlaceRequest() {
         let state = SharedDefaults.dictationState()
         guard state.phase == .preparing, let sessionID = state.sessionID,
               SharedDefaults.isInPlaceSession(sessionID) else { return }
+        // Never open the microphone for a request the user has walked away from.
+        guard SharedDefaults.dictationPhaseAge() < DictationWatchdog.startLimit else { return }
         if isCapturing {
             if keyboardDictationSessionID == sessionID { publishLease() }
             else { SharedDefaults.abandonDictationSession(reason: "Finish the current dictation in Murmur first.") }
@@ -625,7 +647,21 @@ final class CaptureCoordinator: ObservableObject {
         guard wasActive else { return }
         if recorder.isRecording { SharedDefaults.setInPlaceSession(nil) }
         if !recorder.isRecording { MurmurDictationLiveActivity.end() }
+        releaseBackgroundModel()
         publishLease()
+    }
+
+    /// A backgrounded app without a session is about to be suspended, so it
+    /// gives the model's memory back and reloads it on the next foreground.
+    private func releaseBackgroundModel() {
+        guard !standby.isActive else { return }
+        if isCapturing {
+            endedDuringCapture = true
+            return
+        }
+        guard UIApplication.shared.applicationState == .background,
+              transcriptionService.modelState == .loaded else { return }
+        unloadIdleModel()
     }
 
     func standbyDurationChanged() {
@@ -635,6 +671,7 @@ final class CaptureCoordinator: ObservableObject {
             recorder.releaseWarmEngine()
             if recorder.isRecording { SharedDefaults.setInPlaceSession(nil) }
             if !recorder.isRecording { MurmurDictationLiveActivity.end() }
+            releaseBackgroundModel()
         } else if !isCapturing {
             refreshStandbyActivity()
         }
@@ -648,9 +685,14 @@ final class CaptureCoordinator: ObservableObject {
         }
         checkThermalState()
         if standby.isActive {
+            endedDuringCapture = false
             refreshStandbyActivity()
         } else {
             MurmurDictationLiveActivity.end()
+            if endedDuringCapture {
+                endedDuringCapture = false
+                releaseBackgroundModel()
+            }
         }
         publishLease()
     }
@@ -661,6 +703,7 @@ final class CaptureCoordinator: ObservableObject {
     }
 
     private func unloadIdleModel() {
+        if UIApplication.shared.applicationState != .active { reloadsModelOnForeground = true }
         SharedDefaults.setModelReady(false, progressText: nil)
         Task { await transcriptionService.unloadModel() }
     }
@@ -702,6 +745,16 @@ final class CaptureCoordinator: ObservableObject {
         if standby.isActive {
             recorder.expireUnhealthyEngine()
             if standby.hasExpired(now: Date()), !isCapturing { endStandby(.idleTimeout) }
+        }
+        if standby.isActive, !isCapturing, transcriptionService.modelState == .loaded {
+            if standby.shouldReleaseModel(now: Date()) {
+                unloadIdleModel()
+            } else {
+                headroomCheck += 1
+                if headroomCheck % 10 == 0, StandbyPolicy.isHeadroomLow(UInt64(os_proc_available_memory())) {
+                    handleMemoryPressure(.warning)
+                }
+            }
         }
         if standby.isActive, !isCapturing {
             let state = SharedDefaults.dictationState()

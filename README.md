@@ -80,7 +80,9 @@ handoff:
    where you are. Each dictation restarts that window. Change it in
    **Settings → Session duration**, or end the session from the keyboard’s
    sliders menu or the Dictate screen. The microphone stays on during a session,
-   and audio is saved only while you dictate.
+   and audio is saved only while you dictate. Low Power Mode or a warm iPhone
+   limits a session to 5 minutes, and after 20 idle minutes Murmur frees the
+   speech model and reloads it on the next dictation.
 
 ### Reuse a recent transcription
 

@@ -360,6 +360,7 @@ enum MurmurPreferences {
 enum DictationSessionDuration: String, CaseIterable, Identifiable {
     case immediate
     case fiveMinutes
+    case tenMinutes
     case fifteenMinutes
     case oneHour
 
@@ -370,6 +371,7 @@ enum DictationSessionDuration: String, CaseIterable, Identifiable {
         switch self {
         case .immediate: return 0
         case .fiveMinutes: return 5
+        case .tenMinutes: return 10
         case .fifteenMinutes: return 15
         case .oneHour: return 60
         }
@@ -379,6 +381,7 @@ enum DictationSessionDuration: String, CaseIterable, Identifiable {
         switch self {
         case .immediate: return "Immediate"
         case .fiveMinutes: return "5 minutes"
+        case .tenMinutes: return "10 minutes"
         case .fifteenMinutes: return "15 minutes"
         case .oneHour: return "1 hour"
         }
@@ -388,15 +391,16 @@ enum DictationSessionDuration: String, CaseIterable, Identifiable {
         switch self {
         case .immediate: return "Opens Murmur for every keyboard dictation"
         case .fiveMinutes: return "Stays ready for 5 minutes between dictations"
+        case .tenMinutes: return "Stays ready for 10 minutes between dictations"
         case .fifteenMinutes: return "Stays ready for 15 minutes between dictations"
-        case .oneHour: return "Stays ready for 1 hour between dictations"
+        case .oneHour: return "Stays ready for 1 hour between dictations. Uses more battery."
         }
     }
 
     var symbolName: String {
         switch self {
         case .immediate: return "bolt"
-        case .fiveMinutes, .fifteenMinutes, .oneHour: return "clock"
+        case .fiveMinutes, .tenMinutes, .fifteenMinutes, .oneHour: return "clock"
         }
     }
 }

@@ -1902,7 +1902,7 @@ private struct SessionDurationView: View {
                     .buttonStyle(.plain)
                 }
             } footer: {
-                Text("How long Murmur keeps the microphone ready after a keyboard dictation. During that time, Dictate works without opening Murmur. Audio is saved only while you dictate. Low Power Mode limits this to 5 minutes.")
+                Text("How long Murmur keeps the microphone ready after a keyboard dictation. During that time, Dictate works without opening Murmur. Audio is saved only while you dictate. Low Power Mode or a warm iPhone limits this to 5 minutes. After 20 idle minutes, Murmur frees the speech model’s memory and reloads it on your next dictation. A call or low memory can end a session early.")
             }
         }
         .navigationTitle("Session duration")
