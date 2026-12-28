@@ -274,7 +274,7 @@ struct TextProcessor {
     /// "Let me see" is a filler only as a standalone hesitation; "let me see
     /// if I can" is part of the message.
     private static let hesitationPhraseRegex = try? NSRegularExpression(
-        pattern: "(?i)(^|[.!?,]\\s*)(?:let me see|let['’]s see)\\s*(?:,|\\.{2,}|…|$)\\s*"
+        pattern: "(?i)(^|[.!?,]\\s*)(?:let me see|let['’]s see)\\s*(?:,|\\.{2,}|…|\\.(?=\\s+\\S)|$)\\s*"
     )
 
     /// Regex compilation is relatively expensive compared with processing a

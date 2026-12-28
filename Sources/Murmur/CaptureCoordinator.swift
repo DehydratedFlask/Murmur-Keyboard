@@ -458,6 +458,9 @@ final class CaptureCoordinator: ObservableObject {
     private func didStartRecording() {
         if let operation = lifecycle.operation { lifecycle.move(operation.id, to: .recording) }
         recordingStartedAt = Date()
+        // Earlier waiting text is still copied when Murmur opens, but the next
+        // shortcut press now starts a new dictation.
+        showsCopyPending = false
         MurmurDictationLiveActivity.start(shortcut: isShortcutCapture)
         startLivePreview()
         defer {
@@ -747,12 +750,10 @@ final class CaptureCoordinator: ObservableObject {
             unloadIdleModel()
         }
         checkThermalState()
-        if showsCopyPending, !standby.isActive, hasWaitingClipboard, MurmurDictationLiveActivity.isRunning {
-            MurmurDictationLiveActivity.showShortcut(.copyPending, adopt: true)
-        } else if standby.isActive {
+        if standby.isActive {
             endedDuringCapture = false
             refreshStandbyActivity()
-        } else {
+        } else if !hasWaitingClipboard || !MurmurDictationLiveActivity.showShortcut(.copyPending, adopt: true) {
             MurmurDictationLiveActivity.end()
             if endedDuringCapture {
                 endedDuringCapture = false
@@ -1297,7 +1298,7 @@ final class CaptureCoordinator: ObservableObject {
     }
 
     private var hasWaitingClipboard: Bool {
-        pendingClipboard?.isFresh(at: Date()) == true
+        showsCopyPending && pendingClipboard?.isFresh(at: Date()) == true
     }
 
     private func deliverWaitingClipboard(openApp: () async -> Bool) async -> ShortcutResult {
