@@ -94,6 +94,8 @@ struct StandbyPolicy: Equatable, Sendable {
     private(set) var endReason: StandbyEndReason?
     private(set) var unloadAfterCapture = false
     private(set) var idleSince: Date?
+    /// Latest expiry allowed after memory pressure, until the next capture.
+    private var pressureDeadline: Date?
 
     var isActive: Bool { expiresAt != nil }
 
@@ -119,6 +121,7 @@ struct StandbyPolicy: Equatable, Sendable {
             return false
         }
         self.duration = duration
+        pressureDeadline = nil
         isBusy = busy
         idleSince = busy ? nil : now
         expiresAt = now.addingTimeInterval(duration)
@@ -128,6 +131,7 @@ struct StandbyPolicy: Equatable, Sendable {
 
     mutating func captureBegan(now: Date) {
         guard isActive else { return }
+        pressureDeadline = nil
         isBusy = true
         idleSince = nil
         expiresAt = now.addingTimeInterval(duration)
@@ -140,8 +144,8 @@ struct StandbyPolicy: Equatable, Sendable {
         guard isActive else { return unload }
         isBusy = false
         idleSince = now
-        let window = unload ? min(duration, Self.pressureLimit) : duration
-        expiresAt = now.addingTimeInterval(window)
+        pressureDeadline = unload ? now.addingTimeInterval(Self.pressureLimit) : nil
+        expiresAt = expiry(from: now)
         return unload
     }
 
@@ -153,7 +157,13 @@ struct StandbyPolicy: Equatable, Sendable {
         }
         duration = newDuration
         if !isBusy { idleSince = now }
-        expiresAt = now.addingTimeInterval(newDuration)
+        expiresAt = expiry(from: now)
+    }
+
+    private func expiry(from now: Date) -> Date {
+        let full = now.addingTimeInterval(duration)
+        guard let pressureDeadline else { return full }
+        return min(full, pressureDeadline)
     }
 
     func hasExpired(now: Date) -> Bool {
@@ -164,6 +174,7 @@ struct StandbyPolicy: Equatable, Sendable {
     mutating func end(_ reason: StandbyEndReason) {
         guard isActive || reason == .disabled else { return }
         expiresAt = nil
+        pressureDeadline = nil
         isBusy = false
         idleSince = nil
         endReason = reason
@@ -180,7 +191,9 @@ struct StandbyPolicy: Equatable, Sendable {
             return .endStandbyAndUnload
         case .warning:
             if let expiresAt {
-                self.expiresAt = min(expiresAt, now.addingTimeInterval(Self.pressureLimit))
+                let deadline = min(pressureDeadline ?? .distantFuture, now.addingTimeInterval(Self.pressureLimit))
+                pressureDeadline = deadline
+                self.expiresAt = min(expiresAt, deadline)
             }
             return .unloadModel
         }

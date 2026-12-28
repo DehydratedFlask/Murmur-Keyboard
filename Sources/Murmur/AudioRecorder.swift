@@ -517,12 +517,14 @@ final class AudioRecorder: ObservableObject {
             engine.inputNode.removeTap(onBus: 0)
             engine.stop()
         }
+        let wasWarm = keepsEngineWarm
         audioEngine = nil
         inputFormat = nil
         keepsEngineWarm = false
         isRecording = false
         isPaused = false
         audioSessionGeneration = nil
+        if wasWarm { onWarmEngineLost?(.audioUnavailable) }
         await Self.deactivateAudioSession(generation: nil)
     }
 

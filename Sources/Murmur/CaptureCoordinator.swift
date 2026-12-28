@@ -29,6 +29,7 @@ final class CaptureCoordinator: ObservableObject {
     private var previewTask: Task<Void, Never>?
     private var pendingClipboardText: String?
     private var dictationTask: Task<Void, Never>?
+    private var dictationTaskID: UInt = 0
     private var transcriptionTask: Task<Void, Never>?
     private var transcriptionTaskID: UInt = 0
     private var toastDismissTask: Task<Void, Never>?
@@ -256,15 +257,27 @@ final class CaptureCoordinator: ObservableObject {
             keyboardDictationSessionID = nil
             inPlaceSessionID = nil
             dictationTask?.cancel()
-            dictationTask = Task { await startRecording() }
+            dictationTask = launchDictation(clearsCompletion: false)
         }
     }
 
     @discardableResult
     private func handleDictationRequest() -> Task<Void, Never> {
-        Task {
+        launchDictation(clearsCompletion: true)
+    }
+
+    /// The latest start task releases a busy session it never turned into a capture.
+    private func launchDictation(clearsCompletion: Bool) -> Task<Void, Never> {
+        dictationTaskID &+= 1
+        let taskID = dictationTaskID
+        return Task {
+            defer {
+                if dictationTaskID == taskID, standby.isBusy, !isCapturing {
+                    captureSettled()
+                }
+            }
             guard !Task.isCancelled else { return }
-            keyboardCompletionMessage = nil
+            if clearsCompletion { keyboardCompletionMessage = nil }
             await startRecording()
         }
     }
