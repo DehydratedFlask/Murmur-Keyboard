@@ -206,17 +206,6 @@ enum PersonalDictionary {
         normalized(entries)
     }
 
-    /// Distinct words after this device's fold, without the 250-entry cap.
-    static func visibleWordCount(_ entries: [PersonalDictionaryEntry]) -> Int {
-        var seen = Set<String>()
-        for entry in entries {
-            let phrase = clean(entry.phrase)
-            guard !phrase.isEmpty else { continue }
-            seen.insert(folded(phrase))
-        }
-        return seen.count
-    }
-
     private static func persist(_ entries: [PersonalDictionaryEntry], in defaults: UserDefaults) {
         if let data = try? JSONEncoder().encode(
             StoredDictionary(version: 1, entries: entries)
