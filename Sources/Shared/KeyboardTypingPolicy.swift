@@ -37,6 +37,12 @@ struct KeyboardTypingPolicy {
         return Self.applyCase(of: word, to: replacement)
     }
 
+    /// Whether the user's own vocabulary claims this spelling.
+    func isUserWord(_ word: String) -> Bool {
+        let lower = word.lowercased()
+        return protectedWords.contains(lower) || vocabulary[lower] != nil
+    }
+
     static func trailingWord(in context: String) -> String? {
         // A long token is never corrected; scan at most one more than the cap.
         let letters = context.reversed().prefix(maximumWordLength + 1)

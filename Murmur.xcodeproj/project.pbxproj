@@ -19,6 +19,14 @@
 		0709B9D315755E7B821D9759 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E49B8BFD4899D49213E66351 /* ContentView.swift */; };
 		0D2E35D28D901F63E2FF6E94 /* KeyboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4613EE0D4740D47B11050CDB /* KeyboardView.swift */; };
 		1D7A5C93E2B84F60A8D3C6B1 /* KeyboardKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E1B47C2D9A06F35B4C8D1E7 /* KeyboardKey.swift */; };
+		F462D29CA65FBD8A035A2473 /* KeyboardLexicon-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 3EBF63A588259A8F37E01DC3 /* KeyboardLexicon-LICENSE.txt */; };
+		990128DA30F9E5098B4B8155 /* KeyboardLexicon.txt in Resources */ = {isa = PBXBuildFile; fileRef = AF003C28AD04E8F0662D7CC1 /* KeyboardLexicon.txt */; };
+		FA2E6F20CF4DEA2792E02FD3 /* KeyboardTrackpad.swift in Sources */ = {isa = PBXBuildFile; fileRef = 910D331C45B4CB1FC24EE17C /* KeyboardTrackpad.swift */; };
+		05631DE1AAD4811991CF9426 /* KeyboardPlaneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09CE38D545047AE8A571FB0F /* KeyboardPlaneView.swift */; };
+		6F87C02976AE0D9EB525E06A /* KeyboardLexicon.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FDB1ABBAC16CAD8768B9930 /* KeyboardLexicon.swift */; };
+		4C370F39E0379EAB44CC264A /* KeyboardLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35554C7C1C29E1A2C0C86B5D /* KeyboardLayout.swift */; };
+		0E606EA1F46794EC1484B182 /* KeyboardInputRules.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4FDAAD37CDA54EF8FBDACF9 /* KeyboardInputRules.swift */; };
+		BD2A41846E5F99FAC1F6FC92 /* KeyboardAutocorrector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 410190297A45A8DCE611E3CD /* KeyboardAutocorrector.swift */; };
 		1297502E66E35033129E63F9 /* DarwinNotificationCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BA6007B1162B90620FB693D /* DarwinNotificationCenter.swift */; };
 		1E0C52CD9D03926CC52517B3 /* TranscriptionService.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB01809BC96EC988C7C54E58 /* TranscriptionService.swift */; };
 		2AFFAA693D1AFC373A2B9E09 /* MurmurLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7858EB950FB2F1690C0FF621 /* MurmurLiveActivity.swift */; };
@@ -120,6 +128,14 @@
 		3E76F65BA5EB338EDBE2C26B /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
 		4613EE0D4740D47B11050CDB /* KeyboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardView.swift; sourceTree = "<group>"; };
 		8E1B47C2D9A06F35B4C8D1E7 /* KeyboardKey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardKey.swift; sourceTree = "<group>"; };
+		3EBF63A588259A8F37E01DC3 /* KeyboardLexicon-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "KeyboardLexicon-LICENSE.txt"; sourceTree = "<group>"; };
+		AF003C28AD04E8F0662D7CC1 /* KeyboardLexicon.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "KeyboardLexicon.txt"; sourceTree = "<group>"; };
+		910D331C45B4CB1FC24EE17C /* KeyboardTrackpad.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KeyboardTrackpad.swift"; sourceTree = "<group>"; };
+		09CE38D545047AE8A571FB0F /* KeyboardPlaneView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KeyboardPlaneView.swift"; sourceTree = "<group>"; };
+		9FDB1ABBAC16CAD8768B9930 /* KeyboardLexicon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KeyboardLexicon.swift"; sourceTree = "<group>"; };
+		35554C7C1C29E1A2C0C86B5D /* KeyboardLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KeyboardLayout.swift"; sourceTree = "<group>"; };
+		F4FDAAD37CDA54EF8FBDACF9 /* KeyboardInputRules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KeyboardInputRules.swift"; sourceTree = "<group>"; };
+		410190297A45A8DCE611E3CD /* KeyboardAutocorrector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KeyboardAutocorrector.swift"; sourceTree = "<group>"; };
 		4FB598387040EBBE3BF5FF30 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		5FBD1FE5F80F062DB789E32A /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
 		705220A3846AC6270FEBBC24 /* Murmur.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Murmur.entitlements; sourceTree = "<group>"; };
@@ -202,6 +218,14 @@
 				90221DE9DA6589392EAC4B08 /* KeyboardPerformance.swift */,
 				BADFC419D76FE3CB660FE61F /* Info.plist */,
 				8E1B47C2D9A06F35B4C8D1E7 /* KeyboardKey.swift */,
+				3EBF63A588259A8F37E01DC3 /* KeyboardLexicon-LICENSE.txt */,
+				AF003C28AD04E8F0662D7CC1 /* KeyboardLexicon.txt */,
+				910D331C45B4CB1FC24EE17C /* KeyboardTrackpad.swift */,
+				09CE38D545047AE8A571FB0F /* KeyboardPlaneView.swift */,
+				9FDB1ABBAC16CAD8768B9930 /* KeyboardLexicon.swift */,
+				35554C7C1C29E1A2C0C86B5D /* KeyboardLayout.swift */,
+				F4FDAAD37CDA54EF8FBDACF9 /* KeyboardInputRules.swift */,
+				410190297A45A8DCE611E3CD /* KeyboardAutocorrector.swift */,
 				4613EE0D4740D47B11050CDB /* KeyboardView.swift */,
 				8D9B6369C3F5E2AFE775F256 /* KeyboardViewController.swift */,
 				CED537A7256CD6F3D7ED94AC /* MurmurKeyboard.entitlements */,
@@ -394,6 +418,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				F954043D84C1B6C6A40C9BA5 /* PrivacyInfo.xcprivacy in Resources */,
+				F462D29CA65FBD8A035A2473 /* KeyboardLexicon-LICENSE.txt in Resources */,
+				990128DA30F9E5098B4B8155 /* KeyboardLexicon.txt in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -475,6 +501,12 @@
 				D1C7A7100000000000000003 /* DictationStandby.swift in Sources */,
 				D1C7A7100000000000000013 /* MicrophoneLevel.swift in Sources */,
 				1D7A5C93E2B84F60A8D3C6B1 /* KeyboardKey.swift in Sources */,
+				FA2E6F20CF4DEA2792E02FD3 /* KeyboardTrackpad.swift in Sources */,
+				05631DE1AAD4811991CF9426 /* KeyboardPlaneView.swift in Sources */,
+				6F87C02976AE0D9EB525E06A /* KeyboardLexicon.swift in Sources */,
+				4C370F39E0379EAB44CC264A /* KeyboardLayout.swift in Sources */,
+				0E606EA1F46794EC1484B182 /* KeyboardInputRules.swift in Sources */,
+				BD2A41846E5F99FAC1F6FC92 /* KeyboardAutocorrector.swift in Sources */,
 				0D2E35D28D901F63E2FF6E94 /* KeyboardView.swift in Sources */,
 				04CB3735D6F4B13A618988F1 /* KeyboardViewController.swift in Sources */,
 				501F131FDE7524B1A74D3824 /* SharedDefaults.swift in Sources */,

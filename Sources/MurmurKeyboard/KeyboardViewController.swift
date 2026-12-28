@@ -119,13 +119,30 @@ class KeyboardViewController: UIInputViewController {
         hostingController = hosting
 
         // Explicit height so the system allocates space for the keyboard.
-        // 48 (toolbar) + 8/3 (key padding) + 4×46 (key rows) + 3×12 (row
-        // spacing) ≈ 279. The system adds its own language-switch / dictation
-        // strip below this, so we don't reserve any room for it.
-        let desiredHeight = view.heightAnchor.constraint(equalToConstant: 282)
+        // The system adds its own language-switch / dictation strip below
+        // this, so we don't reserve any room for it.
+        let desiredHeight = view.heightAnchor.constraint(equalToConstant: keyboardHeight)
         desiredHeight.priority = .init(999)
         desiredHeight.isActive = true
         heightConstraint = desiredHeight
+        registerForTraitChanges([UITraitVerticalSizeClass.self]) { (controller: KeyboardViewController, _) in
+            controller.updateKeyboardHeight()
+        }
+        viewModel.prepareAutocorrection()
+    }
+
+    private var keyboardHeight: CGFloat {
+        KeyboardMetrics.metrics(compact: traitCollection.verticalSizeClass == .compact).keyboardHeight
+    }
+
+    private func updateKeyboardHeight() {
+        let height = keyboardHeight
+        if heightConstraint?.constant != height { heightConstraint?.constant = height }
+    }
+
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        updateKeyboardHeight()
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -138,6 +155,7 @@ class KeyboardViewController: UIInputViewController {
             reportSetupState()
         }
         viewModel.showGlobeKey = needsInputModeSwitchKey
+        updateKeyboardHeight()
         viewModel.invalidateTypingContext()
         lastTraitRefresh = nil
         viewModel.prepareVocabulary()
@@ -178,18 +196,22 @@ class KeyboardViewController: UIInputViewController {
         with coordinator: any UIViewControllerTransitionCoordinator
     ) {
         super.viewWillTransition(to: size, with: coordinator)
-        heightConstraint?.constant = size.width > size.height ? 226 : 282
+        coordinator.animate(alongsideTransition: { [weak self] _ in
+            self?.updateKeyboardHeight()
+        }, completion: { [weak self] _ in
+            self?.updateKeyboardHeight()
+        })
     }
 
     override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
-        viewModel.invalidateSuggestions()
+        viewModel.invalidateSuggestionContext()
         scheduleTextChange()
     }
 
     override func selectionDidChange(_ textInput: UITextInput?) {
         super.selectionDidChange(textInput)
-        viewModel.invalidateSuggestions()
+        viewModel.invalidateSuggestionContext()
         scheduleTextChange()
     }
 
@@ -373,8 +395,8 @@ final class KeyboardViewModel: ObservableObject {
 
     @Published var isShifted = false
     @Published var isCapsLocked = false
-    @Published var showNumbers = false
-    @Published var showSymbols = false
+    @Published private(set) var page: KeyboardPage = .letters
+    @Published private(set) var isTrackpadActive = false
     @Published var hasFullAccess = false
     @Published var showGlobeKey = true
     @Published var handoffError: String?
@@ -396,9 +418,8 @@ final class KeyboardViewModel: ObservableObject {
     /// Briefly true right after a finished dictation is inserted, so the
     /// toolbar can confirm that the text landed.
     @Published var showsInsertionConfirmation = false
-    /// The correction the keyboard would make to the word being typed, shown
-    /// in the toolbar like Apple's prediction bar.
-    @Published var suggestions: [String] = []
+    /// Predictions shown in the toolbar like Apple's prediction bar.
+    @Published private(set) var suggestions: [KeyboardSuggestion] = []
     @Published private(set) var showsHistory = false
     @Published private(set) var historyItems: [KeyboardHistoryItem] = []
     @Published private(set) var historyMessage: String?
@@ -557,13 +578,16 @@ final class KeyboardViewModel: ObservableObject {
         }
 
         guard resetLayout else { return }
-        showSymbols = false
+        hasTypedInField = false
         switch newKeyboardType {
-        case .numberPad, .decimalPad, .phonePad, .namePhonePad,
-             .asciiCapableNumberPad:
-            showNumbers = true
+        case .numberPad, .phonePad, .asciiCapableNumberPad:
+            show(.numberPad(decimal: false))
+        case .decimalPad:
+            show(.numberPad(decimal: true))
+        case .numbersAndPunctuation:
+            show(.numbers)
         default:
-            showNumbers = false
+            show(.letters)
         }
     }
 
@@ -675,7 +699,7 @@ final class KeyboardViewModel: ObservableObject {
 
     private func insertIntoProxy(_ text: String, proxy: UITextDocumentProxy? = nil, fromKey: Bool = false) {
         guard let target = proxy ?? textDocumentProxy else { return }
-        invalidateSuggestions()
+        invalidateSuggestionContext()
         KeyboardPerformance.measure("ProxyInsert") {
             target.insertText(text)
         }
@@ -685,7 +709,7 @@ final class KeyboardViewModel: ObservableObject {
     }
 
     private func deleteFromProxy(_ proxy: UITextDocumentProxy? = nil) {
-        invalidateSuggestions()
+        invalidateSuggestionContext()
         KeyboardPerformance.measure("ProxyDelete") {
             (proxy ?? textDocumentProxy)?.deleteBackward()
         }
@@ -718,41 +742,34 @@ final class KeyboardViewModel: ObservableObject {
 
     func insertCharacter(_ character: String, pressToken: UUID = UUID()) {
         retractedPress = nil
+        hasTypedInField = true
         if Self.punctuationCommittingWord.contains(character) {
             let snapshot = contextSnapshot()
             autocorrectTrailingWord(in: snapshot)
-            // Apple drops a space typed just before punctuation: "Hello ,"
-            // becomes "Hello,".
-            removeSpaceBeforePunctuation(in: snapshot)
+            removeSuggestionSpace(in: snapshot)
         }
         insertIntoProxy(character, fromKey: true)
         lastCorrection = nil
         lastSpace = nil
+        suggestionSpace = nil
         lastPressContext = nil
         lastPressCommit = textDocumentProxy.map {
             KeyboardPressCommit(token: pressToken, text: character, documentID: documentIdentifier(for: $0))
         }
     }
 
-    /// Removes the single space before a punctuation mark, as the system
-    /// keyboard does, but only when a word (or a closing bracket) precedes it.
-    private func removeSpaceBeforePunctuation(in snapshot: KeyboardSuggestionContext?) {
-        guard let proxy = textDocumentProxy, let snapshot, snapshot.selectedText == nil,
-              let context = snapshot.before,
-              context.hasSuffix(" ")
-        else { return }
-
-        guard let beforeSpace = String(context.dropLast()).last,
-              beforeSpace.isLetter
-                || beforeSpace.isNumber
-                || [")", "]", "\"", "'"].contains(beforeSpace)
-        else { return }
-
+    /// Like Apple's keyboard, only the space a tapped suggestion added is
+    /// dropped before punctuation. A space the user typed stays.
+    private func removeSuggestionSpace(in snapshot: KeyboardSuggestionContext?) {
+        guard let proxy = textDocumentProxy, let suggestionSpace,
+              suggestionSpace.matchesCaret(snapshot) else { return }
         deleteFromProxy(proxy)
     }
 
     func insertAlternate(_ character: String, pressToken: UUID = UUID()) {
         lastCorrection = nil
+        suggestionSpace = nil
+        hasTypedInField = true
         // Resolve the case here instead of trusting the key's label: with the
         // text bookkeeping deferred by a runloop turn, a stale shift state would
         // otherwise type the rest of the sentence in capitals.
@@ -789,7 +806,6 @@ final class KeyboardViewModel: ObservableObject {
               committed.canRetract(token: token, documentID: snapshot.documentID, context: context)
         else { return false }
 
-        invalidateSuggestions()
         for _ in 0..<committed.text.count { deleteFromProxy() }
         retractedPress = committed
         lastSpace = nil
@@ -803,6 +819,7 @@ final class KeyboardViewModel: ObservableObject {
             deleteFromProxy()
         }
         lastSpace = nil
+        suggestionSpace = nil
     }
 
     func insertSpace() {
@@ -811,7 +828,10 @@ final class KeyboardViewModel: ObservableObject {
         // Double-space period shortcut (matches Apple behavior)
         let now = Date()
         let snapshot = contextSnapshot()
-        if let lastSpace, now.timeIntervalSince(lastSpace.date) < 0.3,
+        suggestionSpace = nil
+        hasTypedInField = true
+        returnToLetters()
+        if let lastSpace, now.timeIntervalSince(lastSpace.date) < 0.6,
            lastSpace.context.matchesCaret(snapshot),
            canReplaceDoubleSpace(in: snapshot?.before ?? "") {
             lastCorrection = nil
@@ -837,6 +857,8 @@ final class KeyboardViewModel: ObservableObject {
         insertIntoProxy("\n")
         lastCorrection = nil
         lastSpace = nil
+        suggestionSpace = nil
+        returnToLetters()
         autoCapitalize()
     }
 
@@ -844,11 +866,30 @@ final class KeyboardViewModel: ObservableObject {
 
     // Apple's contract: a word is corrected when it is *committed* — space,
     // punctuation or return — not while it is still being typed, and one press
-    // of delete puts the original spelling back. Everything runs on-device
-    // through a bounded exact mapping, so nothing leaves the phone.
+    // of delete puts the original spelling back. Everything runs on-device.
 
-    private var typingPolicy = KeyboardTypingPolicy()
+    private let autocorrector = KeyboardAutocorrector()
+    private var hasPreparedAutocorrection = false
     private var hasRequestedVocabulary = false
+    private var suggestionSpace: KeyboardSuggestionContext?
+    private var hasTypedInField = false
+    private var manualShiftContext: String?
+
+    func prepareAutocorrection() {
+        guard !hasPreparedAutocorrection else { return }
+        hasPreparedAutocorrection = true
+        Task { @MainActor [weak self] in
+            let lexicon = await Task.detached(priority: .userInitiated) { () -> KeyboardLexicon? in
+                guard let url = Bundle(for: KeyboardViewController.self)
+                    .url(forResource: "KeyboardLexicon", withExtension: "txt"),
+                      let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
+                return KeyboardLexicon(data: data)
+            }.value
+            guard let self else { return }
+            self.autocorrector.lexicon = lexicon
+            if self.textDocumentProxy != nil { self.refreshSuggestions() }
+        }
+    }
 
     private struct Correction {
         let original: String
@@ -887,7 +928,7 @@ final class KeyboardViewModel: ObservableObject {
     }
 
     fileprivate func applyVocabulary(_ entries: [(input: String, replacement: String)]) {
-        typingPolicy = KeyboardTypingPolicy(vocabulary: entries)
+        autocorrector.policy = KeyboardTypingPolicy(vocabulary: entries)
         invalidateSuggestions()
     }
 
@@ -899,15 +940,12 @@ final class KeyboardViewModel: ObservableObject {
               let proxy = textDocumentProxy,
               let snapshot, snapshot.selectedText == nil,
               let context = snapshot.before,
-              let word = Self.trailingWord(in: context),
-              let replacement = correction(for: word),
+              let word = KeyboardInputRules.correctableWord(before: context, after: snapshot.after),
+              let replacement = correction(for: word, in: context),
               replacement != word
         else { return }
 
-        for _ in 0..<word.count {
-            deleteFromProxy(proxy)
-        }
-        insertIntoProxy(replacement, proxy: proxy)
+        replace(word, with: replacement, in: proxy)
         lastCorrection = Correction(
             original: word,
             replacement: replacement,
@@ -938,14 +976,29 @@ final class KeyboardViewModel: ObservableObject {
         if hasTrailingSpace {
             deleteFromProxy(proxy)
         }
+        autocorrector.reject(correction.original)
         insertIntoProxy(correction.original + (hasTrailingSpace ? " " : ""), proxy: proxy)
         autoCapitalize()
         refreshSuggestions()
         return true
     }
 
-    private func correction(for word: String) -> String? {
-        KeyboardPerformance.measure("Correction") { typingPolicy.correction(for: word) }
+    private func correction(for word: String, in context: String) -> String? {
+        KeyboardPerformance.measure("Correction") {
+            autocorrector.correction(
+                for: word,
+                previous: KeyboardInputRules.previousWord(before: context, excluding: word),
+                sentenceStart: KeyboardInputRules.startsSentence(String(context.dropLast(word.count)))
+            )
+        }
+    }
+
+    /// Rewrites only the part of the word that changed.
+    private func replace(_ word: String, with replacement: String, in proxy: UITextDocumentProxy) {
+        let shared = zip(word, replacement).prefix { $0 == $1 }.count
+        for _ in shared..<word.count { deleteFromProxy(proxy) }
+        let tail = String(replacement.dropFirst(shared))
+        if !tail.isEmpty { insertIntoProxy(tail, proxy: proxy) }
     }
 
     // MARK: - Suggestions
@@ -974,11 +1027,17 @@ final class KeyboardViewModel: ObservableObject {
     }
 
     func invalidateSuggestions() {
+        invalidateSuggestionContext()
+        if !suggestions.isEmpty { suggestions = [] }
+    }
+
+    /// Keeps the shown predictions until fresh ones arrive, so the bar does
+    /// not flicker on every key. A stale prediction can no longer be applied.
+    func invalidateSuggestionContext() {
         suggestionGeneration &+= 1
         suggestionTask?.cancel()
         suggestionTask = nil
         suggestionContext = nil
-        if !suggestions.isEmpty { suggestions = [] }
     }
 
     /// Reuse the controller's deferred snapshot to detect cursor / host edits
@@ -991,6 +1050,7 @@ final class KeyboardViewModel: ObservableObject {
         }
         if showsHistory, historyLocation != snapshot { closeHistory() }
         if lastSpace?.context != snapshot { lastSpace = nil }
+        if suggestionSpace != snapshot { suggestionSpace = nil }
         if lastCorrection?.context != snapshot { lastCorrection = nil }
         guard let committed = lastPressCommit else { return }
         guard snapshot.selectedText == nil,
@@ -1012,50 +1072,92 @@ final class KeyboardViewModel: ObservableObject {
         lastPressContext = nil
         lastCorrection = nil
         lastSpace = nil
+        suggestionSpace = nil
+        manualShiftContext = nil
         invalidateSuggestions()
     }
 
     /// Publish only after a short pause and only for the exact document / cursor
-    /// context that produced the candidate. Clear the old chip immediately.
+    /// context that produced the candidates.
     func refreshSuggestions(snapshot: KeyboardSuggestionContext? = nil) {
-        invalidateSuggestions()
+        invalidateSuggestionContext()
         guard let snapshot = snapshot ?? contextSnapshot(), supportsCorrection,
-              snapshot.selectedText == nil,
-              let word = Self.trailingWord(in: snapshot.before ?? ""), word.count >= 2
-        else { return }
+              !isTrackpadActive, snapshot.selectedText == nil
+        else {
+            if !suggestions.isEmpty { suggestions = [] }
+            return
+        }
         let generation = suggestionGeneration
         suggestionTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(300))
+            try? await Task.sleep(for: .milliseconds(80))
             guard !Task.isCancelled, let self,
                   self.suggestionGeneration == generation,
                   self.supportsCorrection,
-                  self.contextSnapshot() == snapshot,
-                  let replacement = self.correction(for: word), replacement != word
+                  self.contextSnapshot() == snapshot
             else { return }
+            let next = KeyboardPerformance.measure("Suggestions") { self.predictions(for: snapshot) }
             self.suggestionContext = snapshot
-            self.suggestions = [replacement]
+            if self.suggestions != next { self.suggestions = next }
         }
     }
 
+    private func predictions(for snapshot: KeyboardSuggestionContext) -> [KeyboardSuggestion] {
+        let context = snapshot.before ?? ""
+        if let word = KeyboardInputRules.correctableWord(before: context, after: snapshot.after) {
+            return autocorrector.suggestions(
+                for: word,
+                previous: KeyboardInputRules.previousWord(before: context, excluding: word),
+                sentenceStart: KeyboardInputRules.startsSentence(String(context.dropLast(word.count)))
+            )
+        }
+        guard hasTypedInField, context.last == " " else { return [] }
+        if let next = snapshot.after?.first, !next.isWhitespace { return [] }
+        let sentenceStart = KeyboardInputRules.startsSentence(context)
+        let previous = KeyboardInputRules.previousWord(before: context, excluding: nil)
+        guard sentenceStart || previous != nil else { return [] }
+        return autocorrector.nextWords(after: previous, sentenceStart: sentenceStart)
+    }
+
     /// A displayed candidate is never allowed to act on a different word.
-    func applySuggestion(_ suggestion: String) {
+    func applySuggestion(_ suggestion: KeyboardSuggestion) {
         guard suggestions.contains(suggestion), supportsCorrection,
               let expectedContext = suggestionContext,
               contextSnapshot() == expectedContext,
-              let proxy = textDocumentProxy,
-              let word = Self.trailingWord(in: expectedContext.before ?? ""),
-              correction(for: word) == suggestion
+              let proxy = textDocumentProxy
         else {
-            invalidateSuggestions()
+            refreshSuggestions()
             return
         }
-        invalidateSuggestions()
+        invalidateSuggestionContext()
         lastPressCommit = nil
         lastPressContext = nil
-        for _ in 0..<word.count { deleteFromProxy(proxy) }
-        insertIntoProxy(suggestion, proxy: proxy)
-        lastCorrection = Correction(original: word, replacement: suggestion, date: Date(), context: contextSnapshot())
-        lastSpace = nil
+        lastCorrection = nil
+        hasTypedInField = true
+        triggerLightHaptic()
+
+        let context = expectedContext.before ?? ""
+        switch suggestion.kind {
+        case .nextWord:
+            insertIntoProxy(suggestion.text, proxy: proxy)
+        case .literal, .correction, .completion:
+            guard let word = Self.trailingWord(in: context) else { return }
+            if suggestion.kind == .literal {
+                autocorrector.reject(word)
+            } else if word != suggestion.text {
+                replace(word, with: suggestion.text, in: proxy)
+            }
+        }
+        let followedBySpace = expectedContext.after?.first == " "
+        if followedBySpace {
+            proxy.adjustTextPosition(byCharacterOffset: 1)
+            lastSpace = nil
+        } else {
+            insertIntoProxy(" ", proxy: proxy)
+            let result = contextSnapshot()
+            suggestionSpace = result
+            lastSpace = result.map { (Date(), $0) }
+        }
+        returnToLetters()
         autoCapitalize()
     }
 
@@ -1067,6 +1169,12 @@ final class KeyboardViewModel: ObservableObject {
 
     func autoCapitalize(context: String? = nil) {
         guard !isCapsLocked else { return }
+
+        if let manualShiftContext {
+            let current = context ?? (proxyContextBefore() ?? "")
+            if current == manualShiftContext { return }
+            self.manualShiftContext = nil
+        }
 
         if autocapitalizationType == .none ||
             keyboardType == .URL ||
@@ -1090,13 +1198,7 @@ final class KeyboardViewModel: ObservableObject {
             return
         }
 
-        let trimmed = documentContext.trimmingCharacters(in: .whitespaces)
-        let shouldShift =
-            trimmed.isEmpty ||
-            trimmed.hasSuffix(".") ||
-            trimmed.hasSuffix("!") ||
-            trimmed.hasSuffix("?") ||
-            trimmed.hasSuffix("\n")
+        let shouldShift = KeyboardInputRules.startsSentence(documentContext)
         if isShifted != shouldShift {
             isShifted = shouldShift
         }
@@ -1115,6 +1217,7 @@ final class KeyboardViewModel: ObservableObject {
             deleteFromProxy()
         }
         lastSpace = nil
+        suggestionSpace = nil
 
         // Apple's keyboard: one character on touch-down, then a held key repeats
         // at a steady rate after a short delay. It never jumps to deleting whole
@@ -1173,19 +1276,37 @@ final class KeyboardViewModel: ObservableObject {
                 lastShiftTapTime = now
             }
         }
+        manualShiftContext = proxyContextBefore() ?? ""
+    }
+
+    func holdShift() {
+        isShifted = true
+        lastShiftTapTime = nil
+    }
+
+    /// A letter reached by sliding off the shift key.
+    func insertShiftedLetter(_ letter: String, token: UUID) {
+        isShifted = true
+        lastShiftTapTime = nil
+        manualShiftContext = nil
+        insertAlternate(letter, pressToken: token)
+    }
+
+    func show(_ newPage: KeyboardPage) {
+        if page != newPage { page = newPage }
     }
 
     func toggleNumbers() {
-        withAnimation(.snappy(duration: 0.18)) {
-            showNumbers.toggle()
-            showSymbols = false
-        }
+        show(page == .letters ? .numbers : .letters)
     }
 
     func toggleSymbols() {
-        withAnimation(.snappy(duration: 0.18)) {
-            showSymbols.toggle()
-        }
+        show(page == .symbols ? .numbers : .symbols)
+    }
+
+    /// Apple returns to letters after a space, return or apostrophe.
+    func returnToLetters() {
+        if page == .numbers || page == .symbols { show(.letters) }
     }
 
     func advanceToNextInputMode() {
@@ -1196,9 +1317,26 @@ final class KeyboardViewModel: ObservableObject {
         inputViewController?.handleInputModeList(from: sender, with: event)
     }
 
+    func cursorContext() -> (before: String, after: String)? {
+        guard let proxy = textDocumentProxy else { return nil }
+        return (proxy.documentContextBeforeInput ?? "", proxy.documentContextAfterInput ?? "")
+    }
+
+    func beginTrackpad() -> (before: String, after: String)? {
+        guard let context = cursorContext() else { return nil }
+        invalidateTypingContext()
+        isTrackpadActive = true
+        triggerMediumHaptic()
+        return context
+    }
+
+    func endTrackpad() {
+        isTrackpadActive = false
+        (inputViewController as? KeyboardViewController)?.keyboardDidEditDocument()
+    }
+
     func moveCursor(byCharacterOffset offset: Int) {
         guard offset != 0 else { return }
-        invalidateTypingContext()
         KeyboardPerformance.measure("ProxyMoveCursor") {
             textDocumentProxy?.adjustTextPosition(byCharacterOffset: offset)
         }
