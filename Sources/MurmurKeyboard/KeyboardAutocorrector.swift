@@ -136,6 +136,12 @@ final class KeyboardAutocorrector {
                 return name
             }
         }
+        if let spelling = policy.protectedSpelling(of: word) {
+            // Protection keeps the spelling, but a lowercase typing of a
+            // capitalized one still takes its capitals.
+            let cased = lower == "i" ? "I" : Self.properNouns[lower]
+            return word == lower && cased == spelling ? spelling : nil
+        }
         if let exact = policy.correction(for: word) { return exact }
         guard !policy.isUserWord(word), word.unicodeScalars.allSatisfy(\.isASCII),
               !word.dropFirst().contains(where: \.isUppercase)

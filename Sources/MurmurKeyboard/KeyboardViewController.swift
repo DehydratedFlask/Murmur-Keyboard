@@ -1325,6 +1325,11 @@ final class KeyboardViewModel: ObservableObject {
         show(page == .symbols ? .numbers : .symbols)
     }
 
+    /// Apple returns to the phone digits after one symbol.
+    func returnToPhoneDigits() {
+        if page == .phonePad(symbols: true) { show(.phonePad(symbols: false)) }
+    }
+
     /// Apple returns to letters after a space, return or apostrophe.
     func returnToLetters() {
         if page == .numbers || page == .symbols { show(.letters) }

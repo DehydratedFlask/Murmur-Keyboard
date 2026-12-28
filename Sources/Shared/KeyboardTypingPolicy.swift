@@ -8,6 +8,7 @@ struct KeyboardTypingPolicy {
 
     private var vocabulary: [String: String] = [:]
     private var protectedWords: Set<String> = []
+    private var protectedSpellings: [String: String] = [:]
 
     /// Prepare outside touch delivery. First entry wins, so duplicate aliases
     /// have a stable result, and contacts / user spellings remain authoritative.
@@ -23,8 +24,14 @@ struct KeyboardTypingPolicy {
     /// Keeps the spellings the user's text replacements produce.
     init(protecting words: some Sequence<String>) {
         for word in words where Self.isWord(word) {
-            protectedWords.insert(word.lowercased())
+            let key = word.lowercased()
+            if protectedWords.insert(key).inserted { protectedSpellings[key] = word }
         }
+    }
+
+    /// The spelling a replacement produces for this word.
+    func protectedSpelling(of word: String) -> String? {
+        protectedSpellings[word.lowercased()]
     }
 
     func correction(for word: String) -> String? {

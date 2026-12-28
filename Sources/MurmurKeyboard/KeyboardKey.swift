@@ -96,6 +96,7 @@ final class MurmurKeyCapView: UIView {
         accessibilityLabel = style.accessibilityLabel ?? (style.title.isEmpty ? nil : style.title)
         accessibilityHint = style.accessibilityHint
         accessibilityTraits = style.insertText == nil ? .button : .keyboardKey
+        if !style.isEnabled { accessibilityTraits.insert(.notEnabled) }
         updateAppearance()
     }
 

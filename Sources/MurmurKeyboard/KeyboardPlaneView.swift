@@ -383,7 +383,7 @@ final class KeyboardPlaneView: UIView {
         case .toggleNumbers, .toggleSymbols:
             if press.slid, let target = press.current, let style = press.currentStyle, let text = style.insertText {
                 insert(text, for: target, token: press.token)
-                if let page = press.returnPage { model.show(page) }
+                if let page = press.returnPage, page != .phonePad(symbols: true) { model.show(page) }
             }
         case .letter, .delete, .nextKeyboard:
             break
@@ -411,6 +411,7 @@ final class KeyboardPlaneView: UIView {
         }
         currentCap(of: press)?.setHighlighted(false)
         if press.origin == .delete { model.stopContinuousDelete() }
+        if press.committed, case .character = press.origin { model.returnToPhoneDigits() }
         if press.trackpad != nil {
             press.trackpad = nil
             setTrackpadAppearance(false)
@@ -483,6 +484,7 @@ final class KeyboardPlaneView: UIView {
         switch target {
         case .letter, .character:
             let style = caps[targetIndex].style
+            guard style.isEnabled else { return }
             caps[targetIndex].setHighlighted(true)
             model.triggerSelectionHaptic()
             commit(press, action: target, style: style)
@@ -496,7 +498,7 @@ final class KeyboardPlaneView: UIView {
         let target = keys[targetIndex].action
         let isCharacter: Bool
         switch target {
-        case .letter, .character: isCharacter = true
+        case .letter, .character: isCharacter = caps[targetIndex].style.isEnabled
         default: isCharacter = false
         }
         let next: KeyboardKeyAction? = isCharacter ? target : nil
@@ -649,7 +651,10 @@ final class KeyboardPlaneView: UIView {
         guard let cap = cap(for: action) else { return }
         switch action {
         case .letter, .character:
-            if let text = cap.style.insertText { insert(text, for: action, token: UUID()) }
+            if let text = cap.style.insertText {
+                insert(text, for: action, token: UUID())
+                model.returnToPhoneDigits()
+            }
         case .shift: model.toggleShift()
         case .delete: model.deleteBackward()
         case .toggleNumbers: model.toggleNumbers()
@@ -699,11 +704,14 @@ final class KeyboardPlaneView: UIView {
             } else {
                 alternatives = isPad ? [] : Self.alternateSymbols(for: character, keyboardType: c.keyboardType)
             }
+            let phoneTitle = c.page == .phonePad(symbols: true) ? KeyboardLayout.phoneSymbolTitle(character) : nil
+            let size: CGFloat = phoneTitle != nil ? 17 : (isPad ? 26 : (c.isCompact ? 20 : 22))
             return KeyboardKeyStyle(
-                title: character, font: .systemFont(ofSize: isPad ? 26 : (c.isCompact ? 20 : 22), weight: .regular),
+                title: phoneTitle ?? character, font: .systemFont(ofSize: size, weight: .regular),
                 glyphColor: glyph, capColor: letterCap, pressedCapColor: letterPressed,
                 cornerRadius: radius, showsPopup: !isPad && !c.isCompact, alternatives: alternatives,
-                insertText: character, isDarkMode: dark, accessibilityLabel: character,
+                insertText: character, isEnabled: !c.page.dims(character), isDarkMode: dark,
+                accessibilityLabel: phoneTitle ?? character,
                 accessibilityHint: alternatives.isEmpty ? nil : "Touch and hold for alternate characters."
             )
         case .shift:

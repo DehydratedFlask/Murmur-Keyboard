@@ -9,6 +9,11 @@ enum KeyboardPage: Equatable, Sendable {
     case numberPad(decimal: Bool)
     case phonePad(symbols: Bool)
 
+    /// Whether a character key is one of the digits dimmed behind the phone symbols.
+    func dims(_ character: String) -> Bool {
+        self == .phonePad(symbols: true) && character.allSatisfy(\.isNumber)
+    }
+
     var isPad: Bool {
         switch self {
         case .numberPad, .phonePad: true
@@ -91,7 +96,17 @@ enum KeyboardLayout {
         [".", ",", "?", "!", "'"],
     ]
 
-    static let phoneSymbols = ["+", "-", "/", "(", ")", "*", ",", ";", "#"]
+    /// Apple's phone symbols take the places of 4, 6, 7 and 9, and + takes 0.
+    static let phoneSymbols = ["1", "2", "3", ",", "5", ";", "*", "8", "#"]
+
+    /// The label Apple shows for a phone symbol key.
+    static func phoneSymbolTitle(_ symbol: String) -> String? {
+        switch symbol {
+        case ",": "pause"
+        case ";": "wait"
+        default: nil
+        }
+    }
 
     private static func characters(_ text: String) -> [String] {
         text.map { String($0) }
@@ -113,7 +128,7 @@ enum KeyboardLayout {
             return pad(
                 grid: grid,
                 characters: symbols ? phoneSymbols : digits,
-                bottom: symbols ? "." : "0",
+                bottom: symbols ? "+" : "0",
                 accessory: .toggleSymbols,
                 showsGlobe: showsGlobe
             )
