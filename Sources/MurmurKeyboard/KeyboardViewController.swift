@@ -218,9 +218,9 @@ class KeyboardViewController: UIInputViewController {
 
     /// Refresh suggestions after the keyboard edits the document. Some hosts
     /// do not send `textDidChange` for the extension's own insert or delete.
-    func keyboardDidEditDocument(typedKey: Bool = false) {
+    func keyboardDidEditDocument(typedKey: Bool = false, countsAsUse: Bool = false) {
         if typedKey { reportSetupState(typed: true) }
-        ReviewPromptStore.recordQualifyingUse()
+        if countsAsUse { ReviewPromptStore.recordQualifyingUse() }
         scheduleTextChange()
     }
 
@@ -701,7 +701,12 @@ final class KeyboardViewModel: ObservableObject {
         }
     }
 
-    private func insertIntoProxy(_ text: String, proxy: UITextDocumentProxy? = nil, fromKey: Bool = false) {
+    private func insertIntoProxy(
+        _ text: String,
+        proxy: UITextDocumentProxy? = nil,
+        fromKey: Bool = false,
+        fromTyping: Bool = false
+    ) {
         guard let target = proxy ?? textDocumentProxy else { return }
         invalidateSuggestionContext()
         KeyboardPerformance.measure("ProxyInsert") {
@@ -709,7 +714,10 @@ final class KeyboardViewModel: ObservableObject {
         }
         // Inserting history, a suggestion or dictated text is not a key press.
         let typedKey = fromKey && text.contains { $0.isLetter || $0.isNumber }
-        (inputViewController as? KeyboardViewController)?.keyboardDidEditDocument(typedKey: typedKey)
+        (inputViewController as? KeyboardViewController)?.keyboardDidEditDocument(
+            typedKey: typedKey,
+            countsAsUse: fromKey || fromTyping
+        )
     }
 
     private func deleteFromProxy(_ proxy: UITextDocumentProxy? = nil) {
@@ -853,14 +861,14 @@ final class KeyboardViewModel: ObservableObject {
            lastSpace.context.matchesCaret(snapshot),
            canReplaceDoubleSpace(in: snapshot?.before ?? "") {
                 deleteFromProxy()
-            insertIntoProxy(". ")
+            insertIntoProxy(". ", fromTyping: true)
             self.lastSpace = nil
             autoCapitalize()
             return
         }
 
         autocorrectTrailingWord(in: snapshot)
-        insertIntoProxy(" ")
+        insertIntoProxy(" ", fromTyping: true)
         let result = contextSnapshot()
         lastSpace = result.map { (now, $0) }
         autoCapitalize(context: result?.before ?? "")
@@ -870,7 +878,7 @@ final class KeyboardViewModel: ObservableObject {
         lastPressCommit = nil
         lastPressContext = nil
         autocorrectTrailingWord(in: contextSnapshot())
-        insertIntoProxy("\n")
+        insertIntoProxy("\n", fromTyping: true)
         lastSpace = nil
         suggestionSpace = nil
         returnToLetters()

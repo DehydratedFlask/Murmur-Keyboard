@@ -31,13 +31,7 @@ enum ReviewPromptStore {
     }
 
     static func save(_ policy: ReviewPromptPolicy, to defaults: UserDefaults = SharedDefaults.suite) {
-        set(policy.seenVersion, forKey: seenVersionKey, in: defaults)
-        set(policy.timerStartedAt, forKey: timerStartedAtKey, in: defaults)
-        defaults.set(policy.requiresUseAfterTimerStart, forKey: requiresUseAfterTimerStartKey)
-        set(policy.firstQualifyingUseAt, forKey: firstQualifyingUseAtKey, in: defaults)
-        set(policy.lastQualifyingUseAt, forKey: lastQualifyingUseAtKey, in: defaults)
-        set(policy.requestedVersion, forKey: requestedVersionKey, in: defaults)
-        defaults.set(policy.requestDates.map(\.timeIntervalSince1970), forKey: requestDatesKey)
+        write(merge(latest: load(from: defaults), incoming: policy), to: defaults)
     }
 
     static func prepareLaunch(
@@ -48,7 +42,9 @@ enum ReviewPromptStore {
     ) {
         guard !currentVersion.isEmpty else { return }
         var policy = load(from: defaults)
+        let before = policy
         policy.prepareLaunch(now: now, currentVersion: currentVersion, priorInstall: priorInstall)
+        guard policy != before else { return }
         save(policy, to: defaults)
     }
 
@@ -139,6 +135,51 @@ enum ReviewPromptStore {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
         guard let docs else { return false }
         return FileManager.default.fileExists(atPath: docs.appendingPathComponent("transcriptions.json").path)
+    }
+
+    /// Keep durable facts from the latest App Group snapshot so a stale
+    /// keyboard or app write cannot erase a request or a newer use.
+    private static func merge(latest: ReviewPromptPolicy, incoming: ReviewPromptPolicy) -> ReviewPromptPolicy {
+        var merged = incoming
+        let sameVersion = latest.seenVersion != nil && latest.seenVersion == incoming.seenVersion
+        if sameVersion {
+            if let latestTimer = latest.timerStartedAt {
+                if let incomingTimer = incoming.timerStartedAt {
+                    merged.timerStartedAt = min(latestTimer, incomingTimer)
+                } else {
+                    merged.timerStartedAt = latestTimer
+                }
+            }
+            merged.requiresUseAfterTimerStart = latest.requiresUseAfterTimerStart || incoming.requiresUseAfterTimerStart
+            if let latestFirst = latest.firstQualifyingUseAt {
+                merged.firstQualifyingUseAt = min(latestFirst, incoming.firstQualifyingUseAt ?? latestFirst)
+            }
+            if let latestLast = latest.lastQualifyingUseAt {
+                merged.lastQualifyingUseAt = max(latestLast, incoming.lastQualifyingUseAt ?? latestLast)
+            }
+            if latest.requestedVersion == latest.seenVersion {
+                merged.requestedVersion = latest.requestedVersion
+            }
+        }
+        if incoming.requestedVersion == incoming.seenVersion {
+            merged.requestedVersion = incoming.requestedVersion
+        }
+        var dates = latest.requestDates
+        for date in incoming.requestDates where !dates.contains(date) {
+            dates.append(date)
+        }
+        merged.requestDates = dates.sorted()
+        return merged
+    }
+
+    private static func write(_ policy: ReviewPromptPolicy, to defaults: UserDefaults) {
+        set(policy.seenVersion, forKey: seenVersionKey, in: defaults)
+        set(policy.timerStartedAt, forKey: timerStartedAtKey, in: defaults)
+        defaults.set(policy.requiresUseAfterTimerStart, forKey: requiresUseAfterTimerStartKey)
+        set(policy.firstQualifyingUseAt, forKey: firstQualifyingUseAtKey, in: defaults)
+        set(policy.lastQualifyingUseAt, forKey: lastQualifyingUseAtKey, in: defaults)
+        set(policy.requestedVersion, forKey: requestedVersionKey, in: defaults)
+        defaults.set(policy.requestDates.map(\.timeIntervalSince1970), forKey: requestDatesKey)
     }
 
     private static func date(forKey key: String, in defaults: UserDefaults) -> Date? {
