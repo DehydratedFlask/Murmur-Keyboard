@@ -937,6 +937,7 @@ final class CaptureCoordinator: ObservableObject {
                 try Task.checkCancellation()
                 let entry = TranscriptionEntry(id: draft.id, text: text, rawText: original, polishedText: text)
                 try await store.saveDurably(entry)
+                ReviewPromptPresenter.recordQualifyingUse()
                 // History is safely written before the recovery audio is removed.
                 do { try draftStore.discard(latestDraft) }
                 catch { presentError("Text saved, but the recording could not be deleted: " + error.localizedDescription) }
@@ -961,6 +962,7 @@ final class CaptureCoordinator: ObservableObject {
                 }
                 isDictationFromKeyboard = false
                 keyboardDictationSessionID = nil
+                ReviewPromptPresenter.considerPresenting()
             } catch {
                 let message = error is CancellationError ? "Transcription paused. Retry the saved recording." : saneErrorText(error.localizedDescription)
                 do { try draftStore.update(latestDraft, message: message) }

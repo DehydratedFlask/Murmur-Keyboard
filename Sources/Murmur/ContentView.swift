@@ -195,6 +195,7 @@ struct ContentView: View {
             // Immediate check on activation
             checkKeyboardEnabled()
             capture.finishClipboardDeliveryIfPossible()
+            ReviewPromptPresenter.considerPresenting()
             if capture.isShortcutCapture { selectedTab = .dictate }
             openRequestedEditor()
             // Restore model-ready flag for the keyboard extension

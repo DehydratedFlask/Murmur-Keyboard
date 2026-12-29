@@ -76,6 +76,11 @@
 		1C10D5C00000000000000004 /* ICloudSyncSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C10D5C00000000000000003 /* ICloudSyncSection.swift */; };
 		1C10D5C00000000000000006 /* ICloudSyncStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C10D5C00000000000000005 /* ICloudSyncStorage.swift */; };
 		1C10D5C00000000000000008 /* SyncedPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C10D5C00000000000000007 /* SyncedPreferences.swift */; };
+		E8A1B2C3D4E5F60718293A02 /* ReviewPromptPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8A1B2C3D4E5F60718293A01 /* ReviewPromptPolicy.swift */; };
+		E8A1B2C3D4E5F60718293A03 /* ReviewPromptPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8A1B2C3D4E5F60718293A01 /* ReviewPromptPolicy.swift */; };
+		E8A1B2C3D4E5F60718293A05 /* ReviewPromptStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8A1B2C3D4E5F60718293A04 /* ReviewPromptStore.swift */; };
+		E8A1B2C3D4E5F60718293A06 /* ReviewPromptStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8A1B2C3D4E5F60718293A04 /* ReviewPromptStore.swift */; };
+		E8A1B2C3D4E5F60718293A08 /* ReviewPromptPresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8A1B2C3D4E5F60718293A07 /* ReviewPromptPresenter.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -177,6 +182,9 @@
 		1C10D5C00000000000000003 /* ICloudSyncSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ICloudSyncSection.swift; sourceTree = "<group>"; };
 		1C10D5C00000000000000005 /* ICloudSyncStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ICloudSyncStorage.swift; sourceTree = "<group>"; };
 		1C10D5C00000000000000007 /* SyncedPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncedPreferences.swift; sourceTree = "<group>"; };
+		E8A1B2C3D4E5F60718293A01 /* ReviewPromptPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewPromptPolicy.swift; sourceTree = "<group>"; };
+		E8A1B2C3D4E5F60718293A04 /* ReviewPromptStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewPromptStore.swift; sourceTree = "<group>"; };
+		E8A1B2C3D4E5F60718293A07 /* ReviewPromptPresenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewPromptPresenter.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -213,6 +221,8 @@
 				D1C7A7100000000000000001 /* DictationStandby.swift */,
 				D1C7A7100000000000000011 /* MicrophoneLevel.swift */,
 				C123EC332E2AAB14BB4C3800 /* SharedDefaults.swift */,
+				E8A1B2C3D4E5F60718293A01 /* ReviewPromptPolicy.swift */,
+				E8A1B2C3D4E5F60718293A04 /* ReviewPromptStore.swift */,
 			);
 			name = Shared;
 			path = Sources/Shared;
@@ -303,6 +313,7 @@
 				1A7366E26F2E6709D6679C88 /* TextProcessor.swift */,
 				DB01809BC96EC988C7C54E58 /* TranscriptionService.swift */,
 				A00B3AA754090800C4A190AB /* TranscriptionStore.swift */,
+				E8A1B2C3D4E5F60718293A07 /* ReviewPromptPresenter.swift */,
 				856CF47B02A85606D9556C99 /* Localizable.strings */,
 			);
 			name = Murmur;
@@ -488,6 +499,9 @@
 				421B9904F6646C1B26B88CE8 /* TextProcessor.swift in Sources */,
 				1E0C52CD9D03926CC52517B3 /* TranscriptionService.swift in Sources */,
 				59F568EC577699F68FA4AE92 /* TranscriptionStore.swift in Sources */,
+				E8A1B2C3D4E5F60718293A02 /* ReviewPromptPolicy.swift in Sources */,
+				E8A1B2C3D4E5F60718293A05 /* ReviewPromptStore.swift in Sources */,
+				E8A1B2C3D4E5F60718293A08 /* ReviewPromptPresenter.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -522,6 +536,8 @@
 				0D2E35D28D901F63E2FF6E94 /* KeyboardView.swift in Sources */,
 				04CB3735D6F4B13A618988F1 /* KeyboardViewController.swift in Sources */,
 				501F131FDE7524B1A74D3824 /* SharedDefaults.swift in Sources */,
+				E8A1B2C3D4E5F60718293A03 /* ReviewPromptPolicy.swift in Sources */,
+				E8A1B2C3D4E5F60718293A06 /* ReviewPromptStore.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

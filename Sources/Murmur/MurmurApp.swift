@@ -9,6 +9,7 @@ struct MurmurApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
+        ReviewPromptPresenter.bootstrap()
         SharedDefaults.migrateDictationPreferences()
         let previous = SharedDefaults.dictationState()
         if previous.phase == .recording || previous.phase == .paused || previous.phase == .processing {

@@ -48,8 +48,8 @@ targets:
       properties:
         CFBundleDisplayName: Murmur
         CFBundleIconName: AppIcon
-        CFBundleShortVersionString: "3.1.4"
-        CFBundleVersion: "17"
+        CFBundleShortVersionString: "3.1.5"
+        CFBundleVersion: "18"
         ITSAppUsesNonExemptEncryption: false
         NSSupportsLiveActivities: true
         CFBundleURLTypes:
@@ -85,8 +85,8 @@ targets:
       path: Sources/MurmurKeyboard/Info.plist
       properties:
         CFBundleDisplayName: Murmur
-        CFBundleShortVersionString: "3.1.4"
-        CFBundleVersion: "17"
+        CFBundleShortVersionString: "3.1.5"
+        CFBundleVersion: "18"
         NSExtension:
           NSExtensionAttributes:
             IsASCIICapable: true
@@ -111,8 +111,8 @@ targets:
       path: Sources/MurmurWidget/Info.plist
       properties:
         CFBundleDisplayName: Murmur
-        CFBundleShortVersionString: "3.1.4"
-        CFBundleVersion: "17"
+        CFBundleShortVersionString: "3.1.5"
+        CFBundleVersion: "18"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
 
