@@ -573,6 +573,7 @@ struct OnboardingView: View {
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
             completionBinding.wrappedValue = true
         }
+        ReviewPromptStore.markOnboardingComplete()
     }
 
     private func checklistCard(_ checklist: KeyboardChecklistObservation) -> some View {

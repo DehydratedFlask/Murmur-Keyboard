@@ -149,6 +149,7 @@ class KeyboardViewController: UIInputViewController {
         super.viewWillAppear(animated)
         viewModel.textDocumentProxy = textDocumentProxy
         viewModel.hasFullAccess = hasFullAccess
+        ReviewPromptStore.prepareFromKeyboard()
         if hasFullAccess {
             SharedDefaults.setKeyboardActive(true)
             SharedDefaults.setFullAccessGranted(true)
@@ -219,6 +220,7 @@ class KeyboardViewController: UIInputViewController {
     /// do not send `textDidChange` for the extension's own insert or delete.
     func keyboardDidEditDocument(typedKey: Bool = false) {
         if typedKey { reportSetupState(typed: true) }
+        ReviewPromptStore.recordQualifyingUse()
         scheduleTextChange()
     }
 
